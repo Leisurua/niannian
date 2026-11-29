@@ -14,6 +14,8 @@ class NotificationModelTest {
         var readCount = 0; var lastBody: JSONObject? = null; var lastVersion: Long? = null
         var eventStatus = "NOTIFIED"; var canHandle = true; var actionCount = 0
         var actionWait: CompletableDeferred<Unit>? = null
+        var contacts = JSONArray()
+        var helpMessage = ""
         var listReads = 0
         val calls = mutableListOf<String>()
         val helpKeys = mutableListOf<String>()
@@ -25,6 +27,7 @@ class NotificationModelTest {
         }
         fun event() = JSONObject().put("id", eventId).put("family_id", family).put("owner_user_id", "elder")
             .put("summary", "Mock · 请先联系家人核实").put("status", eventStatus).put("can_handle", canHandle)
+            .put("contacts", contacts).put("help_message", helpMessage)
         override suspend fun events(family: String): List<JSONObject> {
             if (fail) error("offline")
             return listOf(event())
@@ -107,6 +110,28 @@ class NotificationModelTest {
         assertEquals(1, model.state.value.items.size)
         model.clear(); yield()
         assertTrue(model.state.value.items.isEmpty()); assertEquals("", model.state.value.family)
+    }
+
+    @Test fun dialingRechecksTheContactAndLeavesEventHandlingUntouched() = runBlocking {
+        val gateway = Gateway()
+        val model = NotificationModel(gateway, this)
+        val phone = "+12025550123"
+        val dialed = mutableListOf<String>()
+        gateway.contacts.put(JSONObject().put("phone", phone).put("display_name", "测试联系人").put("emergency", true))
+        model.bind("family", "elder", "child")
+        gateway.eventStatus = "ACKNOWLEDGED"
+        model.dialContact(eventId, phone, dialed::add); yield()
+        gateway.canHandle = false
+        model.dialContact(eventId, phone, dialed::add); yield()
+        model.bind("family", "elder", "elder")
+        gateway.helpMessage = "求助已记录"
+        model.dialContact(eventId, phone, dialed::add); yield()
+        gateway.contacts = JSONArray()
+        model.dialContact(eventId, phone, dialed::add); yield()
+        assertEquals(listOf(phone, phone), dialed)
+        assertEquals(0, gateway.actionCount)
+        assertEquals("ACKNOWLEDGED", model.state.value.event!!.status)
+        model.clear()
     }
 
     @Test fun eventActionsRequirePermissionAndOnlyAdvanceAfterServerConfirmation() = runBlocking {

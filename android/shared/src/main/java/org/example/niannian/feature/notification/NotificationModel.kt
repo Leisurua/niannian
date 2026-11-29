@@ -50,17 +50,19 @@ class NotificationModel(private val gateway: NotificationGateway, private val sc
     private var polling: Job? = null
     private var expiry: Job? = null
     private var openedEvent: String? = null
+    private var resumedDialEvent: String? = null
     private var pendingHelp: Pair<String, String>? = null
     fun clear() {
         generation++; job?.cancel(); polling?.cancel(); expiry?.cancel()
-        polling = null; openedEvent = null; pendingHelp = null; current.value = NotificationState()
+        polling = null; openedEvent = null; resumedDialEvent = null; pendingHelp = null; current.value = NotificationState()
     }
     fun bind(family: String, owner: String, user: String) {
         if (current.value.family == family && current.value.owner == owner && current.value.user == user) return
         clear(); current.value = NotificationState(family = family, owner = owner, user = user)
     }
-    fun startPolling() {
+    fun startPolling(preferredEvent: String? = null) {
         if (polling?.isActive == true || current.value.owner.isBlank()) return
+        resumedDialEvent = preferredEvent
         polling = tasks.launch { while (isActive) { refresh(); delay(30000) } }
     }
     private fun path() = "/v1/families/${current.value.family}/notification-preferences/${current.value.owner}"
@@ -125,6 +127,9 @@ class NotificationModel(private val gateway: NotificationGateway, private val sc
             current.value = current.value.copy(items = values, loaded = true, message = if (elder) "已同步家人处理进度。关注提示需核实，处理记录由家人提交。" else "已同步 · 关注提示需核实，识别方式见各条提示；渠道结果以发送记录为准。",
                 pushMode = capabilities?.optString("PUSH", "DISABLED") ?: "MOCK",
                 smsAvailable = capabilities?.optString("SMS") == "AVAILABLE", phoneAvailable = capabilities?.optString("PHONE") == "AVAILABLE")
+            val dialed = resumedDialEvent
+            resumedDialEvent = null
+            if (dialed != null && openedEvent == null && values.any { it.eventId == dialed }) openedEvent = dialed
             (openedEvent ?: latestHelp)?.let { id ->
                 val detail = gateway.call("/v1/signal-events/$id")
                 if (stamp == generation) showEvent(detail, id)
@@ -210,14 +215,19 @@ class NotificationModel(private val gateway: NotificationGateway, private val sc
         }
     }
 
-    fun dialHelpContact(eventId: String, phone: String, dial: (String) -> Unit) = action { stamp ->
-        require(current.value.owner == current.value.user)
+    fun dialContact(eventId: String, phone: String, dial: (String) -> Unit) = action { stamp ->
+        val elder = current.value.owner == current.value.user
         val detail = gateway.call("/v1/signal-events/$eventId")
         if (stamp != generation) return@action
         showEvent(detail, eventId)
         val event = current.value.event
-        if (event != null && event.helpMessage.isNotBlank() && event.contacts.any { it.phone == phone }) dial(phone)
-        else current.value = current.value.copy(message = "联系人已不可用，请检查家人共享和求助授权。")
+        val canDial = event != null && if (elder) event.helpMessage.isNotBlank()
+            else event.canHandle && event.status in listOf("ACKNOWLEDGED", "CONTACTED")
+        if (event != null && canDial && event.contacts.any { it.phone == phone }) {
+            openedEvent = event.id
+            current.value = current.value.copy(message = "已核对联系人。")
+            dial(phone)
+        } else current.value = current.value.copy(message = "联系人已不可用，请检查家人共享和求助授权。")
         expire(stamp)
     }
     fun handle(actionName: String) {

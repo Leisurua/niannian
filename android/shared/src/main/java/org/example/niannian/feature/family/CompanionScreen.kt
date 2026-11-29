@@ -90,6 +90,7 @@ private fun CompanionScreenContent(model: CompanionModel,
         mutableStateOf(!model.accountRepository.hasSession())
     }
     var showAccount by rememberSaveable { mutableStateOf(false) }
+    DeletionCompletionNotice(model.accountRepository)
     if (model.elder) {
         HomeTheme { ElderWelcome { showFamilySettings = true } }
     }

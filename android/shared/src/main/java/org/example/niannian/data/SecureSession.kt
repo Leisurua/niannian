@@ -17,10 +17,10 @@ interface SessionStore {
     fun clear()
 }
 
-class SecureSession(context: Context, private val onClear: () -> Unit = {}) : SessionStore {
-    private val preferences = context.getSharedPreferences("niannian-session", Context.MODE_PRIVATE)
+class SecureSession(context: Context, storageName: String = "niannian-session", private val onClear: () -> Unit = {}) : SessionStore {
+    private val preferences = context.getSharedPreferences(storageName, Context.MODE_PRIVATE)
     private val associatedData = context.packageName.toByteArray(Charsets.UTF_8)
-    private val alias = "niannian-session-key"
+    private val alias = "$storageName-key"
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

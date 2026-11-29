@@ -197,6 +197,24 @@ class FamilyRecoveryTest {
         assertTrue(progress.contains("供应商 fictional：未核验"))
     }
 
+    @Test fun deletionNoticeRequiresLocalBackupAndEveryProviderToBeVerified() {
+        val backup = JSONObject().put("status", "CONFIRMED")
+        val provider = JSONObject().put("status", "REQUIRES_OPERATOR")
+        val value = JSONObject().put("status", "COMPLETED").put("local_status", "ERASED")
+            .put("backup", backup).put("providers", JSONArray().put(provider))
+        assertFalse(deletionIsComplete(value))
+        provider.put("status", "CONFIRMED")
+        backup.put("status", "REQUIRES_OPERATOR")
+        assertFalse(deletionIsComplete(value))
+        backup.put("status", "CONFIRMED")
+        value.put("local_status", "RETRY")
+        assertFalse(deletionIsComplete(value))
+        value.put("local_status", "ERASED")
+        assertTrue(deletionIsComplete(value))
+        value.remove("providers")
+        assertFalse(deletionIsComplete(value))
+    }
+
     @Test fun helpRetrySurvivesRepositoryRecreationWithoutBlockingOtherWrites() = runBlocking {
         val api = FakeApi()
         val family = "0192f1e4-6ed8-7c21-a4c1-5d58db7c3001"
