@@ -36,10 +36,11 @@ def available(settings):
 
 
 def view(row):
+    accessible = row.status not in ('REVOKED', 'DELETED') and (row.expires_at is None or row.expires_at > utcnow())
     return {**{k: str(getattr(row, k)) for k in ('id', 'family_id', 'owner_user_id', 'creator_user_id')},
             'display_name': row.display_name, 'status': row.status, 'version': row.version,
-            'error_code': row.error_code, 'sample_available': bool(row.sample_key),
-            'preview_available': bool(row.preview_key), 'approved': row.approved_at is not None}
+            'error_code': row.error_code, 'sample_available': accessible and bool(row.sample_key),
+            'preview_available': accessible and bool(row.preview_key), 'approved': row.approved_at is not None}
 
 
 async def access(db, actor, profile_id, *, owner=False):
@@ -98,7 +99,7 @@ async def set_preference(db, actor, body):
 
 
 async def listing(db, actor, family_id, playable):
-    _, member = await family.context(db, actor.user_id, family_id)
+    await family.context(db, actor.user_id, family_id)
     query = select(VoiceProfile).where(VoiceProfile.family_id == family_id)
     if playable:
         query = query.where(VoiceProfile.status == 'ACTIVE')
@@ -146,11 +147,16 @@ def validate_sample(data):
 async def upload(db, actor, profile_id, data, storage):
     row = await access(db, actor, profile_id)
     if row.status not in ('UPLOADING', 'PENDING') or row.expires_at <= utcnow():
-        raise AppError('VOICE_STATE_INVALID', '请新建录音，已授权样本不能替换。', 409)
+        raise AppError('VOICE_STATE_INVALID', '请新建录音。', 409)
     validate_sample(data)
+    sample_hash = hashlib.sha256(data).hexdigest()
+    if row.status == 'PENDING':
+        if row.sample_hash == sample_hash:
+            return row
+        raise AppError('VOICE_STATE_INVALID', '已提交确认的录音不能替换，请新建录音。', 409)
     key = f'voices/{row.id}/sample.wav'
     await storage.write(key, data, 'audio/wav')
-    row.sample_key, row.sample_hash, row.status = key, hashlib.sha256(data).hexdigest(), 'PENDING'
+    row.sample_key, row.sample_hash, row.status = key, sample_hash, 'PENDING'
     row.version += 1
     return row
 
@@ -171,29 +177,30 @@ async def approve(db, actor, profile_id, settings):
     return row
 
 
-async def revoke(db, row):
-    if row.status == 'DELETED':
-        return
-    row.status = 'REVOKED'
-    await tasks.enqueue(db, 'VOICE_CLEANUP', row.family_id, row.id, row.version, rearm=True)
-
-
 async def activate(db, actor, profile_id):
     row = await access(db, actor, profile_id, owner=True)
     if row.status == 'ACTIVE':
         return row
-    if row.status != 'READY' or not row.preview_key:
+    if (row.status != 'READY' or not row.preview_key or not row.approved_at or not row.provider_voice_id
+            or row.expires_at is None or row.expires_at <= utcnow()):
         raise AppError('VOICE_STATE_INVALID', '请等待制作成功并试听。', 409)
     old = (await db.scalars(select(VoiceProfile).where(VoiceProfile.family_id == row.family_id,
         VoiceProfile.owner_user_id == row.owner_user_id, VoiceProfile.status == 'ACTIVE'))).all()
     for previous in old:
-        await revoke(db, previous)
-        prefs = (await db.scalars(select(VoicePreference).where(VoicePreference.voice_profile_id == previous.id))).all()
-        for pref in prefs:
-            pref.voice_profile_id = row.id
+        await revoke(db, previous, replacement_id=row.id)
     await db.flush()
     row.status, row.expires_at = 'ACTIVE', None
     return row
+
+
+async def revoke(db, row, *, replacement_id=None):
+    if row.status == 'DELETED':
+        return
+    row.status = 'REVOKED'
+    prefs = (await db.scalars(select(VoicePreference).where(VoicePreference.voice_profile_id == row.id))).all()
+    for pref in prefs:
+        pref.voice_profile_id = replacement_id
+    await tasks.enqueue(db, 'VOICE_CLEANUP', row.family_id, row.id, row.version, rearm=True)
 
 
 async def invalidate_member(db, family_id, user_id):

@@ -1292,6 +1292,11 @@ private fun ElderSettingsSheet(
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 if (loggedIn) {
+                    OutlinedButton(onClick = { onOpenFeature(HomeFeature.VOICES) },
+                        enabled = homeFamily(state).isNotBlank() && !state.offline && state.error.isBlank(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        Text("管理我的声音", fontSize = 18f.spScaled(scale))
+                    }
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = PaperDeep,

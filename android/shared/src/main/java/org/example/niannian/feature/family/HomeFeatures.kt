@@ -263,7 +263,8 @@ internal fun HomeFeatureSheet(feature: HomeFeature, state: CompanionState, model
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (family.isBlank()) Text("请先登录并确认加入家庭。") else when (feature) {
                     HomeFeature.VOICES -> org.example.niannian.feature.voice.LocalVoiceProfiles.current?.let {
-                        org.example.niannian.feature.voice.FamilyVoicesPanel(it, family, state.userId, state.members)
+                        org.example.niannian.feature.voice.FamilyVoicesPanel(it, family, state.userId,
+                            if (elder) state.members.filter { member -> member.userId == state.userId } else state.members)
                     }
                     HomeFeature.REPORTS -> WeeklyReportPanel(models.tools, family, subjects, elder, unavailable,
                         state.permissions.toString() + state.selfPermissions.toString() + state.members.toString())

@@ -1,6 +1,7 @@
 import asyncio
 from datetime import timedelta
 import hashlib
+import logging
 from types import SimpleNamespace
 
 from app.modules.account.service import send_gate
@@ -12,6 +13,7 @@ from app.platform import tasks
 from app.platform.config import get_settings
 from app.platform.errors import AppError
 from app.platform.identifiers import utcnow
+from app.platform.logging import log_event
 
 
 async def current(db, job_id, task_id, token, settings, phase=None):
@@ -132,12 +134,23 @@ async def serve(*, once=False):
     from app.platform.db import session_factory
     from app.platform.storage import S3Storage
     settings = get_settings()
+    if settings.avatar_worker_external:
+        raise RuntimeError('Run the avatar worker on the configured render host')
     storage = S3Storage(settings)
+    logger = logging.getLogger('nianian.worker')
     while True:
-        async with session_factory() as db:
-            await service.maintenance(db)
-            await db.commit()
-        did_work = await run_one(session_factory, storage, settings)
+        try:
+            async with session_factory() as db:
+                await service.maintenance(db)
+                await db.commit()
+            did_work = await run_one(session_factory, storage, settings)
+        except Exception as error:
+            if once:
+                raise
+            log_event(logger, logging.WARNING, 'AVATAR_WORKER_CYCLE_FAILED',
+                error_code='AVATAR_CYCLE_FAILED', result=type(error).__name__)
+            await asyncio.sleep(5)
+            continue
         if once:
             return
         if not did_work:
