@@ -74,26 +74,31 @@ class NotificationModel(private val gateway: NotificationGateway, private val sc
             items = emptyList(), detail = "", message = "等待重新核对当前授权…") }
     }
     fun refresh() = action { stamp ->
-        val family = current.value.family; val owner = current.value.owner
         val preference = gateway.call(path())
+        val values = loadItems(stamp)
+        if (stamp == generation) {
+            setting(preference)
+            current.value = current.value.copy(items = values, message = "已同步应用内反馈 · Mock 试用通知。")
+            expire(stamp)
+        }
+    }
+    private suspend fun loadItems(stamp: Int): List<InboxItem> {
+        val family = current.value.family
+        val owner = current.value.owner
         val values = mutableListOf<InboxItem>()
         for (item in gateway.list()) {
-            if (stamp != generation) return@action
+            if (stamp != generation) return emptyList()
             val eventId = item.getString("signal_event_id")
             require(UUID.fromString(eventId).toString() == eventId)
             val event = gateway.call("/v1/signal-events/$eventId")
-            if (stamp != generation) return@action
+            if (stamp != generation) return emptyList()
             if (event.getString("family_id") != family || event.getString("owner_user_id") != owner) continue
             val summary = item.getString("summary"); val explanation = event.getString("summary")
             require(summary.length <= 240 && explanation.length <= 1000)
             require(item.getString("status") in listOf("SENT", "DELIVERED", "READ", "FAILED"))
             values.add(InboxItem(item.getString("id"), eventId, item.getString("status"), item.getString("channel"), summary, explanation))
         }
-        if (stamp == generation) {
-            setting(preference)
-            current.value = current.value.copy(items = values, message = "已同步 · Mock 演示，未验证设备推送到达。")
-            expire(stamp)
-        }
+        return values
     }
     fun save(inApp: Boolean, push: Boolean, zone: String, start: String, end: String) = action { stamp ->
         val channels = JSONArray(); if (inApp) channels.put("IN_APP"); if (push) channels.put("PUSH")
@@ -103,15 +108,18 @@ class NotificationModel(private val gateway: NotificationGateway, private val sc
         val result = gateway.call(path(), "PUT", body, current.value.version)
         if (stamp == generation) { setting(result); current.value = current.value.copy(message = "通知偏好已保存。授权仍由长辈单独决定。") }
     }
+    fun dismissDetail() { current.value = current.value.copy(detail = "") }
     fun read(item: InboxItem) = action { stamp ->
         val result = gateway.read(item.id, UUID.randomUUID().toString())
         require(result.getString("id") == item.id && result.getString("status") == "READ")
-        val detail = gateway.call("/v1/signal-events/${item.eventId}")
+        val items = loadItems(stamp)
         if (stamp != generation) return@action
-        require(detail.getString("family_id") == current.value.family && detail.getString("owner_user_id") == current.value.owner)
-        val summary = detail.getString("summary")
-        require(summary.length <= 1000)
-        current.value = current.value.copy(detail = summary, message = "已读 · 仅表示您查看了这条通知。")
+        val fresh = items.find { it.id == item.id && it.eventId == item.eventId }
+        current.value = current.value.copy(
+            items = items.map { if (it == fresh) it.copy(status = "READ") else it },
+            detail = fresh?.explanation.orEmpty(),
+            message = if (fresh != null) "已读 · 仅表示您查看了这条通知。" else "通知已读，内容当前不可查看。"
+        )
         expire(stamp)
     }
     override fun onCleared() { clear(); super.onCleared() }

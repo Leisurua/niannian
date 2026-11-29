@@ -9,9 +9,19 @@ object ConnectionPolicy {
         }
         require(uri.host != null && uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
             uri.rawPath in listOf("", "/") && (uri.port == -1 || uri.port in 1..65535)) { "请输入不含账号和路径的服务地址。" }
-        require(uri.scheme == "https" || (debug && uri.scheme == "http" && uri.host in
-            setOf("10.0.2.2", "127.0.0.1", "localhost"))) { "请使用 HTTPS；调试版仅允许本机或模拟器的 HTTP。" }
+        require(uri.scheme == "https" || (debug && uri.scheme == "http" && localHost(uri.host))) {
+            "请使用 HTTPS；调试版也支持本机或私有局域网 IP 的 HTTP。"
+        }
         return uri.toASCIIString().trimEnd('/')
+    }
+
+    private fun localHost(host: String): Boolean {
+        if (host in setOf("127.0.0.1", "localhost")) return true
+        val parts = host.split('.')
+        if (parts.size != 4 || parts.any { !it.matches(Regex("0|[1-9][0-9]{0,2}")) }) return false
+        val ip = parts.map { it.toInt() }
+        if (ip.any { it > 255 }) return false
+        return ip[0] == 10 || ip[0] == 172 && ip[1] in 16..31 || ip[0] == 192 && ip[1] == 168
     }
 
     fun invitation(value: String): String {

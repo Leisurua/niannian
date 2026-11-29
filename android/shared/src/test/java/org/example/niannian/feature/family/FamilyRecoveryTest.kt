@@ -90,6 +90,24 @@ private suspend fun CompanionModel.idle() = withTimeout(5000) {
 }
 
 class FamilyRecoveryTest {
+    @Test fun elderVoiceConsentTargetsSelfAndRejectsUnsupportedSelfScopes() = runBlocking {
+        val api = FakeApi().apply { admin = false }
+        val model = CompanionModel(api.repository, true, "fictional-device", this)
+        model.idle()
+        model.grantSelf("VOICE")
+        model.idle()
+        assertEquals("", model.state.value.error)
+        val request = api.requests.single { it.requestMethod == "POST" && it.url.path == "/v1/consents" }
+        val body = JSONObject(request.sentBody.toString("UTF-8"))
+        assertEquals("VOICE", body.getString("scope"))
+        assertEquals("self", body.getString("subject_user_id"))
+        assertEquals("self", body.getString("grantee_user_id"))
+        model.grantSelf("PORTRAIT")
+        model.idle()
+        assertTrue(model.state.value.error.isNotBlank())
+        assertEquals(1, api.requests.count { it.requestMethod == "POST" })
+    }
+
     @Test fun notificationReadUsesIdempotencyWithoutPersistingContentOrPendingAction() = runBlocking {
         val api = FakeApi()
         val id = "0192f1e4-6ed8-7c21-a4c1-5d58db7c3002"

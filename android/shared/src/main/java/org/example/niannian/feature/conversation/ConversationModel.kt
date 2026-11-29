@@ -373,7 +373,7 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
             try {
                 if (id.isNotEmpty()) gateway.end(id)
                 if (stamp == generation) current.value = current.value.copy(busy = false, recapId = id,
-                    message = "本次会话已结束。编号：$id。已允许生成回顾时，可在下方请求或查看本次摘要；不会展示逐字稿。")
+                    message = "本次交流已结束。若已允许生成回顾，可在下方查看。")
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
                 if (stamp == generation) {

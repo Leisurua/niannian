@@ -6,11 +6,13 @@ import org.example.niannian.feature.reminder.*
 import org.example.niannian.feature.memory.MemoryModel
 import org.json.JSONObject
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import java.util.UUID
-import org.example.niannian.core.common.RuntimeConfig
 import org.example.niannian.core.telemetry.AppExecutionBoundary
 import org.example.niannian.core.telemetry.TelemetryLogger
 import org.example.niannian.feature.family.CompanionModel
@@ -24,6 +26,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         AppExecutionBoundary().run {
             super.onCreate(savedInstanceState)
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            )
+            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
             TelemetryLogger().info("APP_STARTED", mapOf("provider" to BuildConfig.PROVIDER_MODE))
             val preferences = getSharedPreferences("device-config", MODE_PRIVATE)
             val deviceId = preferences.getString("device-id", null) ?: UUID.randomUUID().toString().also {
@@ -60,12 +67,11 @@ class MainActivity : ComponentActivity() {
             val memoryModel = ViewModelProvider(this, factory)[MemoryModel::class.java]
             val conversationModel = ViewModelProvider(this, factory)[ConversationModel::class.java]
             val toolsModel = ViewModelProvider(this, factory)[ConversationToolsModel::class.java]
-            val runtime = RuntimeConfig.fromBuildValues(BuildConfig.ENVIRONMENT, BuildConfig.PROVIDER_MODE)
             setContent {
-                CompanionScreen(model, runtime.statusLabel, reminderModel, memoryModel, toolsModel,
+                CompanionScreen(model, BuildConfig.VERSION_NAME, reminderModel, memoryModel, toolsModel,
                     conversation = conversationModel,
                     onNotifications = { ReminderScheduler.arm(applicationContext) },
-                    offlineContent = { CachedReminderEntry(reminderModel, reminderStore, repository.savedUserId()) { ReminderScheduler.arm(applicationContext) } })
+                    offlineContent = { CachedReminderEntry(reminderModel, reminderStore, repository.savedUserId()) })
             }
         }
     }

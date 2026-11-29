@@ -54,6 +54,7 @@ class ConversationToolsModel(private val gateway: ConversationToolsGateway, priv
             cap = value.getInt("daily_cap"), confirmed = value.getBoolean("confirmed"),
             paused = if (value.isNull("paused_on")) "" else value.getString("paused_on"), loaded = true)
     }
+    fun refreshPreferences() { if (current.value.summary.isBlank()) refresh() }
     fun refresh() = action { val stamp = generation; val result = gateway.call(path()); if (stamp == generation) apply(result) }
     fun propose(zone: String, start: String, end: String, quietStart: String, quietEnd: String, cap: String) = action {
         val stamp = generation
@@ -79,11 +80,23 @@ class ConversationToolsModel(private val gateway: ConversationToolsGateway, priv
         val stamp = generation
         if (request) gateway.call("/v1/conversations/$id/summary", "POST", reason = reason)
         val result = gateway.call("/v1/conversations/$id", reason = reason)
+        showSummary(stamp, result)
+    }
+    fun summary(reason: String) = action {
+        require(reason in listOf("FAMILY_CHECK_IN", "FOLLOW_UP"))
+        val stamp = generation
+        val (family, owner) = current.value
+        val result = gateway.call("/v1/families/$family/members/$owner/latest-conversation-summary", reason = reason)
+        showSummary(stamp, result)
+    }
+    fun dismissSummary() { expiry?.cancel(); current.value = current.value.copy(summary = "") }
+
+    private fun showSummary(stamp: Int, result: JSONObject) {
+        if (stamp != generation) return
         require(result.getString("family_id") == current.value.family && result.getString("owner_user_id") == current.value.owner)
-        if (stamp != generation) return@action
         val content = if (result.optString("summary_status") == "READY" && !result.isNull("summary")) result.optString("summary") else ""
         require(content.length <= 1000)
-        current.value = current.value.copy(summary = content, message = if (content.isEmpty()) "这次还没有可回顾的摘要；可能正在生成、已过期或尚未授权。" else "Mock · 这是本次会话摘要。访问已记录；不会展示逐字稿。")
+        current.value = current.value.copy(summary = content, message = if (content.isEmpty()) "这次还没有可回顾的摘要；可能正在生成、已过期或尚未授权。" else "这是试用服务生成的脱敏摘要。查阅已记录。")
         expiry?.cancel()
         expiry = tasks.launch { delay(5000); if (stamp == generation) current.value = current.value.copy(summary = "",
             message = "摘要已隐藏。再次查看会重新检查当前授权并记录访问。") }

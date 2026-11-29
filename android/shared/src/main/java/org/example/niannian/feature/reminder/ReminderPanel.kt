@@ -1,149 +1,210 @@
 package org.example.niannian.feature.reminder
 
-import android.Manifest
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
+import android.app.DatePickerDialog
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.delay
+import org.example.niannian.feature.family.NianNianIcons
+import org.example.niannian.ui.*
 import org.json.JSONObject
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 @Composable
-fun CachedReminderEntry(model: ReminderModel, store: ReminderStore, savedUser: String, onNotifications: () -> Unit = {}) {
+fun CachedReminderEntry(model: ReminderModel, store: ReminderStore, savedUser: String) {
     var binding by remember(savedUser) { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(savedUser) {
-        binding = null
         if (savedUser.isNotBlank()) runCatching { ReminderLedger(store).snapshot() }.getOrNull()?.let {
-            if (it.optString("owner") == savedUser && it.optString("family").isNotBlank() && (it.optJSONArray("rules")?.length() ?: 0) > 0)
-                binding = it.getString("family") to savedUser
+            if (it.optString("owner") == savedUser && it.optString("family").isNotBlank()
+                && (it.optJSONArray("rules")?.length() ?: 0) > 0) {
+                val family = it.getString("family")
+                binding = family to savedUser
+                model.bind(family, savedUser, cachedFirst = true)
+            }
         }
     }
-    binding?.let { (family, owner) ->
-        Text("网络不可用 · 本人离线提醒（有效期内）", fontSize = 22.sp)
-        ReminderPanel(model, family, owner, listOf(owner to "本人"), true, onNotifications)
+    val bound = binding
+    if (bound == null) NianNianEmptyState("没有可用的离线提醒", "连接恢复后可重新读取。")
+    else ElderReminderTimeline(model, bound.first, bound.second, true, offline = true)
+}
+
+@Composable
+internal fun ElderReminderTimeline(model: ReminderModel, family: String, user: String, visible: Boolean, offline: Boolean = false,
+    allowManage: Boolean = false, pendingWrite: Boolean = false, retryWrite: () -> Unit = {}) {
+    val state by model.state.collectAsState()
+    var selected by remember { mutableStateOf("") }
+    var skip by remember { mutableStateOf(false) }
+    var manage by remember { mutableStateOf(false) }
+    if (!visible || state.family != family || state.user != user) return
+    val today = state.cards.filter {
+        val time = ZonedDateTime.parse(it.time)
+        time.toLocalDate() == LocalDate.now(time.zone)
+    }
+    if (state.busy && today.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (today.isEmpty() && !state.busy) NianNianEmptyState("今天暂无提醒", "有新的提醒时会列在这里。")
+    today.forEach { card ->
+        val time = ZonedDateTime.parse(card.time).toLocalTime().toString().take(5)
+        val actionable = card.canRespond() && !state.busy
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.width(14.dp).fillMaxHeight()) {
+                Box(Modifier.align(Alignment.Center).width(2.dp).fillMaxHeight().background(LineColor))
+                Box(Modifier.align(Alignment.TopCenter).padding(top = 26.dp).size(10.dp)
+                    .background(if (card.status == "DONE") Sage700 else Persimmon500, CircleShape))
+            }
+            NianNianCard(Modifier.weight(1f), onClick = { selected = card.key }) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(if (card.medication) NianNianIcons.Pill else NianNianIcons.Sun, null, tint = Persimmon600)
+                    Text(time, color = Persimmon700, style = MaterialTheme.typography.titleMedium)
+                    Text(card.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                }
+                Caption(feedbackLabel(card.status) + if (card.pending) " · 待同步" else "")
+                if (actionable) TextButton(onClick = { model.feedback(card.key, "DONE") }) { Text("已完成") }
+            }
+        }
+    }
+    if (state.error.isNotBlank() || offline || state.offline)
+        TextButton(enabled = !state.busy, onClick = { model.refresh() }) { Text("更新提醒并同步反馈") }
+    if (state.message.isNotBlank()) Caption(state.message)
+    if (state.error.isNotBlank()) Caption(state.error)
+    if (allowManage && !offline && !state.offline) {
+        TextButton(onClick = { manage = true }) { Text("管理我的提醒") }
+        if (manage) NianNianBottomSheet("管理我的提醒", { manage = false }) {
+            ReminderManagement(model, family, user, user to "本人", true, pendingWrite, retryWrite)
+        }
+    } else LaunchedEffect(Unit) { manage = false }
+    today.find { it.key == selected }?.let { card ->
+        val close = { selected = ""; skip = false }
+        val enabled = card.canRespond() && !state.busy
+        NianNianBottomSheet(card.title, close) {
+            if (card.content.isNotBlank()) Text(card.content)
+            Caption(feedbackLabel(card.status))
+            if (card.medication) Caption("反馈只记录您的选择，服药情况需由本人核实。")
+            if (card.failed) {
+                Caption("同步已暂停。联网后可核对并重试原记录。")
+                NianNianSageButton("联网核对并重试", enabled = !offline && !state.offline && !state.busy) { model.retry(card.key) }
+            }
+            if (card.canRespond()) {
+                NianNianPrimaryButton("我已完成", enabled = enabled) { model.feedback(card.key, "DONE"); close() }
+                NianNianSageButton("十分钟后再提醒", enabled = enabled && !card.pending) { model.feedback(card.key, "LATER"); close() }
+                OutlinedButton(enabled = enabled, onClick = {
+                    if (card.medication) skip = true else { model.feedback(card.key, "SKIPPED"); close() }
+                }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("跳过这次") }
+            }
+        }
+        if (skip) Confirm("跳过这次用药提醒？", "请再次核对。记录跳过仅表示您跳过本次提醒，无法判断是否服药。",
+            { skip = false }, label = "确认跳过", enabled = enabled) { model.feedback(card.key, "SKIPPED", true); close() }
+    }
+}
+
+private fun ReminderCard.canRespond() = due && status !in setOf("DONE", "SKIPPED") && (!pending || status == "LATER")
+
+@Composable
+internal fun ReminderManagement(model: ReminderModel, family: String, user: String, subject: Pair<String, String>?, available: Boolean,
+    pendingWrite: Boolean, retryWrite: () -> Unit, addFirst: Boolean = false) {
+    val state by model.state.collectAsState()
+    val bound = available && state.family == family && state.user == user && !state.offline
+    val enabled = bound && !state.busy && !pendingWrite && subject != null
+    val rules = if (bound) state.rules.filter { it.optString("owner_user_id") == subject?.first } else emptyList()
+    var detail by remember { mutableStateOf("") }
+    var edit by remember { mutableStateOf<JSONObject?>(null) }
+    var editor by remember { mutableStateOf(addFirst) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var history by remember { mutableStateOf(false) }
+    if (!bound) {
+        LaunchedEffect(available) { if (!available) { detail = ""; edit = null; editor = false; confirmDelete = false; history = false } }
+        NianNianEmptyState("提醒暂不可用", "连接恢复后可读取经授权的提醒。")
+        return
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { PageTitle(if (model.elder) "提醒计划" else "提醒", subject?.second.orEmpty()) }
+        TextButton(enabled = enabled, onClick = { edit = null; editor = true }) { Text("+ 添加") }
+    }
+    if (pendingWrite) TextButton(enabled = !state.busy, onClick = retryWrite) { Text("重试上次操作") }
+    if (state.error.isNotBlank()) {
+        Text(state.error, color = Danger)
+        TextButton(onClick = { model.refresh() }, enabled = !state.busy) { Text("重新读取") }
+    }
+    if (state.message.isNotBlank() && !history) Caption(state.message)
+    if (state.busy && rules.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (rules.isEmpty() && !state.busy && state.error.isBlank())
+        NianNianEmptyState("暂无可查看的提醒", if (subject == null) "加入家庭并选择一位长辈后即可开始。" else "经授权的提醒会显示在这里。")
+    rules.forEach { rule ->
+        NianNianCard(onClick = { detail = rule.getString("id"); history = false }) {
+            Caption("${rule.optString("schedule_time_local").take(5)} · ${reminderType(rule.optString("type"))}")
+            Text(rule.getString("title"), style = MaterialTheme.typography.titleLarge)
+            if (rule.optString("content").isNotBlank()) Caption(rule.optString("content"))
+        }
+    }
+    val rule = rules.find { it.optString("id") == detail }
+    if (rule != null && !editor) NianNianBottomSheet(rule.getString("title"), { detail = ""; history = false }) {
+        Text(rule.optString("content"))
+        if (rule.optString("type") == "MEDICATION") Caption("反馈记录仅显示操作结果，服药情况需向长辈核实。")
+        Caption("${rule.optString("start_date")} · ${rule.optString("schedule_time_local").take(5)} · ${rule.optString("timezone")}")
+        TextButton(onClick = { history = true; model.executions(detail) }, enabled = !state.busy) { Text("查看反馈记录") }
+        if (history) {
+            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else Caption(state.error.ifBlank { state.message })
+        }
+        val editableRule = rule.optString("recurrence_kind") in setOf("ONCE", "DAILY") &&
+            rule.isNull("quiet_hours") && rule.isNull("end_date") && rule.optInt("recurrence_interval") == 1 &&
+            (!model.elder || rule.optString("type") != "MEDICATION")
+        if (editableRule) NianNianSageButton("编辑提醒", enabled = enabled) { edit = rule; editor = true }
+        TextButton(enabled = enabled, onClick = { confirmDelete = true }) { Text("删除提醒", color = Danger) }
+    }
+    if (rule != null && confirmDelete) Confirm("删除这条提醒？", "删除后将停止这条提醒。", { confirmDelete = false },
+        label = "确认删除", enabled = enabled) { model.delete(detail); detail = ""; history = false }
+    if (editor && subject != null) ReminderEditor(model, subject, edit, bound && !pendingWrite) {
+        editor = false
+        edit = null
     }
 }
 
 @Composable
-fun ReminderPanel(model: ReminderModel, family: String, user: String, subjects: List<Pair<String, String>>, unavailable: Boolean, onNotifications: () -> Unit = {}) {
+private fun ReminderEditor(model: ReminderModel, subject: Pair<String, String>, rule: JSONObject?, enabled: Boolean, close: () -> Unit) {
     val state by model.state.collectAsState()
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onNotifications() }
-    val owner = LocalLifecycleOwner.current
-    var target by remember(family, user, subjects) { mutableStateOf(subjects.firstOrNull()?.first ?: user) }
-    var title by remember(family, user) { mutableStateOf("") }
-    var content by remember(family, user) { mutableStateOf("") }
-    var date by remember(family, user) { mutableStateOf(LocalDate.now().toString()) }
-    var time by remember(family, user) { mutableStateOf("08:30") }
-    var zone by remember(family, user) { mutableStateOf("Asia/Shanghai") }
-    var type by remember(family, user) { mutableStateOf("WATER") }
-    var daily by remember(family, user) { mutableStateOf(true) }
-    var editing by remember(family, user) { mutableStateOf<JSONObject?>(null) }
-    var confirmation by remember(family, user) { mutableStateOf<Pair<String, String>?>(null) }
-    LaunchedEffect(family, user) { model.bind(family, user) }
-    DisposableEffect(owner, family, user) {
-        val listener = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) { model.hide(); title = ""; content = ""; editing = null; confirmation = null }
-            if (event == Lifecycle.Event.ON_START) model.bind(family, user)
-        }
-        owner.lifecycle.addObserver(listener)
-        onDispose { owner.lifecycle.removeObserver(listener); model.hide() }
+    val zone = rule?.getString("timezone") ?: ZoneId.systemDefault().id
+    var date by remember { mutableStateOf(rule?.let { LocalDate.parse(it.getString("start_date")) } ?: LocalDate.now(ZoneId.of(zone))) }
+    var time by remember { mutableStateOf(rule?.getString("schedule_time_local")?.take(5) ?: "08:30") }
+    var type by remember { mutableStateOf(rule?.getString("type") ?: "WATER") }
+    var daily by remember { mutableStateOf(rule?.optString("recurrence_kind") != "ONCE") }
+    var title by remember { mutableStateOf(rule?.getString("title").orEmpty()) }
+    var content by remember { mutableStateOf(rule?.getString("content").orEmpty()) }
+    var confirm by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val canSave = enabled && !state.busy && title.isNotBlank()
+    fun save(confirmed: Boolean) {
+        model.save(subject.first, title.trim(), content.trim(), date.toString(), time, zone, type, daily, confirmed, rule, close)
     }
-    LaunchedEffect(family, user) {
-        var ticks = 0
-        while (true) {
-            delay(15000)
-            if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                if (++ticks % 4 == 0) model.refresh() else model.tick()
-            }
-        }
-    }
-    fun save(confirmed: Boolean) { model.save(target, title, content, date, time, zone, type, daily, confirmed, editing) }
-    confirmation?.let { (kind, id) ->
-        AlertDialog(onDismissRequest = { confirmation = null }, title = { Text("请再次核对") },
-            text = { Text(when (kind) {
-                "medication" -> "请核对长辈、提醒时间与您录入的原始用药信息。念念不核验医嘱，也不会调整剂量。\n$title\n$content\n$date $time $zone"
-                "skip" -> "记录跳过这次提醒，不代表没有服药。"
-                else -> "停止并删除这条提醒？"
-            }) }, confirmButton = { Button(enabled = !state.busy, onClick = {
-                when (kind) { "medication" -> save(true); "skip" -> model.feedback(id, "SKIPPED", true); else -> model.delete(id) }
-                confirmation = null
-            }) { Text("我已核对，确认") } }, dismissButton = { OutlinedButton(onClick = { confirmation = null }) { Text("取消") } })
-    }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(if (model.elder) "我的提醒" else "家人提醒", fontSize = 24.sp)
-            Text("Demo / Mock · 记录反馈不代表已经服药；此版本不播报真实语音。", fontSize = 18.sp)
-            if (state.offline) Text(if (model.elder) "当前离线 · 仅显示有效本人缓存，反馈先保存在本机。" else "当前离线，家人提醒内容已隐藏。", fontSize = 20.sp)
-            Text("提醒按设置的时区执行；后台时间可能延迟，请保持页面打开并核对系统通知权限。")
-            if (model.elder) Action("开启本机提醒通知", state.busy) {
-                if (Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS) else onNotifications()
-            }
-            if (state.error.isNotBlank()) Text(state.error)
-            if (state.message.isNotBlank()) Text(state.message)
-            Action("联网更新并同步反馈", state.busy) { model.refresh() }
-            state.cards.forEach { card ->
-                Text(card.title, fontSize = 22.sp); Text(card.content, fontSize = 20.sp); Text(card.time)
-                Text(feedbackLabel(card.status) + if (card.pending) " · 仅本机记录，等待同步" else "")
-                if (card.failed) Text("同步已暂停，请联网核对。原记录不会被自动覆盖。")
-                if (card.failed) Action("联网核对并重试", state.busy || state.offline) { model.retry(card.key) }
-                if (card.due && card.status !in setOf("DONE", "SKIPPED") && (!card.pending || card.status == "LATER")) {
-                    Action("我已完成", state.busy) { model.feedback(card.key, "DONE") }
-                    if (!card.pending) Action("十分钟后提醒", state.busy) { model.feedback(card.key, "LATER") }
-                    Action("跳过这次", state.busy) {
-                        if (card.medication) confirmation = "skip" to card.key else model.feedback(card.key, "SKIPPED")
-                    }
-                }
-            }
-            if (state.cards.isEmpty() && state.rules.isEmpty() && !state.busy) Text("暂无可显示的提醒；可联网读取或请家人添加。")
-            state.rules.forEach { r ->
-                Text(r.getString("title") + " · " + r.getString("schedule_time_local") + " " + r.getString("timezone"), fontSize = 20.sp)
-                if (!model.elder) Action("查看反馈记录", unavailable || state.busy || state.offline) { model.executions(r.getString("id")) }
-                if (r.getString("recurrence_kind") in setOf("ONCE", "DAILY") && !r.has("quiet_hours") && !r.has("end_date") && r.getInt("recurrence_interval") == 1) {
-                    Action("编辑此提醒", unavailable || state.busy || state.offline || model.elder && r.getString("type") == "MEDICATION") {
-                        editing = r; target = r.getString("owner_user_id"); title = r.getString("title"); content = r.getString("content")
-                        date = r.getString("start_date"); time = r.getString("schedule_time_local"); zone = r.getString("timezone")
-                        type = r.getString("type"); daily = r.getString("recurrence_kind") == "DAILY"
-                    }
-                }
-                Action("删除此提醒", unavailable || state.busy || state.offline) { confirmation = "delete" to r.getString("id") }
-            }
-            Text(if (editing == null) "添加提醒" else "编辑提醒", fontSize = 22.sp)
-            if (!model.elder) subjects.forEach { (id, label) -> Action((if (id == target) "已选择：" else "选择长辈：") + label, state.busy) { target = id } }
-            Action(if (type == "MEDICATION") "用药提醒（点击改为喝水）" else "喝水提醒" , state.busy) { type = "WATER" }
-            Action("日程提醒", state.busy) { type = "CALENDAR" }
-            if (!model.elder) Action("用药提醒（需二次核对）", state.busy) { type = "MEDICATION" }
-            val disabled = unavailable || state.offline || state.busy
-            OutlinedTextField(title, { title = it }, label = { Text("提醒名称") }, enabled = !disabled)
-            OutlinedTextField(content, { content = it }, label = { Text("提醒内容（不自动修改医嘱）") }, enabled = !disabled)
-            OutlinedTextField(date, { date = it }, label = { Text("开始日期 YYYY-MM-DD") }, enabled = !disabled)
-            OutlinedTextField(time, { time = it }, label = { Text("当地时间 HH:MM") }, enabled = !disabled)
-            OutlinedTextField(zone, { zone = it }, label = { Text("时区，例如 Asia/Shanghai") }, enabled = !disabled)
-            Action(if (daily) "每天（点击改为一次）" else "仅一次（点击改为每天）", disabled) { daily = !daily }
-            Action("保存提醒", disabled || title.isBlank() || target.isBlank()) {
-                if (type == "MEDICATION") confirmation = "medication" to "" else save(false)
-            }
-            if (editing != null) Action("取消编辑", state.busy) { editing = null; title = ""; content = "" }
+    NianNianBottomSheet(if (rule == null) "添加生活提醒" else "编辑提醒", close) {
+        Caption("提醒对象 · ${subject.second}")
+        Choices(listOf("WATER", "CALENDAR", "MEDICATION").filter { !model.elder || it != "MEDICATION" }
+            .map { it to reminderType(it) }, type) { type = it }
+        Field(title, { title = it.take(240) }, "提醒名称")
+        Field(content, { content = it.take(2000) }, "提醒内容", single = false)
+        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+            DatePickerDialog(context, { _, y, m, d -> date = LocalDate.of(y, m + 1, d) }, date.year, date.monthValue - 1, date.dayOfMonth).show()
+        }) { Text("开始日期 · $date") }
+        TimeChoice("提醒时间", time) { time = it }
+        Choices(listOf(true to "每天", false to "仅一次"), daily) { daily = it }
+        if (type == "MEDICATION") Caption("请按原始医嘱录入。念念仅提醒与记录反馈。")
+        if (state.error.isNotBlank()) Text(state.error, color = Danger)
+        NianNianSageButton(if (state.busy) "正在保存…" else "保存提醒", enabled = canSave) {
+            if (type == "MEDICATION") confirm = true else save(false)
         }
     }
+    if (confirm) Confirm("请再次核对用药提醒", "长辈：${subject.second}\n提醒：$title\n内容：$content\n时间：$date $time（$zone）\n请确认已按原始医嘱录入。念念无法核验医嘱或调整剂量。",
+        { confirm = false }, label = "我已核对，保存", enabled = canSave) { save(true) }
 }
-@Composable private fun Action(label: String, disabled: Boolean, action: () -> Unit) {
-    OutlinedButton(onClick = action, enabled = !disabled, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(label, fontSize = 18.sp) }
+
+private fun reminderType(type: String): String = when (type) {
+    "WATER" -> "喝水"
+    "MEDICATION" -> "用药"
+    else -> "日程"
 }

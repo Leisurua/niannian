@@ -14,6 +14,7 @@ from app.modules.memory import rag
 from app.modules.audit import service as audit
 from app.modules.auth.service import authenticate
 from app.modules.conversation import service, summary as recap, proactive
+from app.modules.auth.schemas import Input
 from app.platform.identifiers import utcnow
 from app.modules.conversation.protocol import InputLimits, MessageBudget, ProtocolError, parse_client_frame
 from app.platform.authentication import current_identity
@@ -24,6 +25,13 @@ from app.platform.uow import transaction
 
 router = APIRouter(prefix='/v1', tags=['Conversations'])
 _connections = {}
+
+
+class LatestConversationSummary(Input):
+    family_id: UUID
+    owner_user_id: UUID
+    summary_status: str
+    summary: str | None
 
 
 async def generate_turn(factory, bearer, settings, orchestrator, conversation_id, text_input, request_id, history=()):
@@ -85,6 +93,21 @@ async def detail(conversation_id: UUID, request: Request, response: Response,
     return {**service.view(row), 'summary': content}
 
 
+@router.get('/families/{family_id}/members/{owner_user_id}/latest-conversation-summary',
+            operation_id='getLatestConversationSummary', response_model=LatestConversationSummary)
+async def latest_summary(family_id: UUID, owner_user_id: UUID, request: Request, response: Response,
+                         x_access_reason: str | None = Header(default=None),
+                         actor=Depends(current_identity), db=Depends(transaction)):
+    reason = checked_access_reason(actor.user_id, owner_user_id, x_access_reason)
+    response.headers['Cache-Control'] = 'no-store'
+    row_id, content = await service.latest_summary(db, actor, family_id, owner_user_id)
+    event = await audit.record(db, actor.user_id, 'CONVERSATION_READ', 'CONVERSATION' if row_id else 'FAMILY',
+                               row_id or family_id, family_id, request.state.request_id)
+    event.reason = reason
+    return dict(family_id=str(family_id), owner_user_id=str(owner_user_id),
+                summary_status='READY' if content else 'NOT_REQUESTED', summary=content)
+
+
 @router.post('/conversations/{conversation_id}/end', operation_id='endConversation')
 async def end(conversation_id: UUID, body: service.ConversationEnd, request: Request, actor=Depends(current_identity), db=Depends(transaction)):
     return await service.end(db, actor, conversation_id, body, request.state.request_id)
@@ -103,7 +126,11 @@ async def summary(conversation_id: UUID, request: Request, response: Response,
 
 
 def access_reason(row, actor, reason):
-    if (reason is not None and reason not in ('FAMILY_CHECK_IN', 'FOLLOW_UP')) or (actor.user_id != row.owner_user_id and reason is None):
+    return checked_access_reason(actor.user_id, row.owner_user_id, reason)
+
+
+def checked_access_reason(actor_id, owner_id, reason):
+    if (reason is not None and reason not in ('FAMILY_CHECK_IN', 'FOLLOW_UP')) or (actor_id != owner_id and reason is None):
         raise AppError('VALIDATION_ERROR', '查看家人会话需要选择明确理由。', 422)
     return reason
 

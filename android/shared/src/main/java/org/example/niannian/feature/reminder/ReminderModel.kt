@@ -42,10 +42,16 @@ class ReminderModel(private val gateway: ReminderGateway, store: ReminderStore, 
     private var generation = 0
     private var job: Job? = null
     fun hide() { generation++; job?.cancel(); current.value = ReminderState() }
-    fun bind(family: String, user: String): Job? {
+    fun bind(family: String, user: String, cachedFirst: Boolean = false): Job? {
         if (current.value.family == family && current.value.user == user) return null
         hide(); current.value = ReminderState(family = family, user = user)
-        return action { stamp -> ledger.bind(family, user); sync(stamp) }
+        return action { stamp ->
+            ledger.bind(family, user)
+            if (elder && cachedFirst) {
+                current.value = current.value.copy(offline = true)
+                show(stamp)
+            } else sync(stamp)
+        }
     }
     private fun action(work: suspend (Int) -> Unit): Job? {
         if (current.value.busy || current.value.family.isBlank()) return null

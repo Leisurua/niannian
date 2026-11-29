@@ -2,6 +2,7 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import Field
+from sqlalchemy import select
 
 from app.ai.conversation import IDENTITY, REAL_IDENTITY
 from app.platform.config import get_settings
@@ -55,6 +56,19 @@ async def access(db, actor, conversation_id, *, owner_only=False, active=False):
     if active and row.status != 'ACTIVE':
         raise AppError('CONVERSATION_ENDED', '此会话已结束，请重新开始。', 409)
     return row
+
+
+async def latest_summary(db, actor, family_id, owner_id):
+    await authorize(db, actor, family_id, owner_id, 'SUMMARY_READ', 'CONVERSATION_SUMMARY')
+    conversation_id = await db.scalar(select(Conversation.id).where(
+        Conversation.family_id == family_id, Conversation.owner_user_id == owner_id,
+        Conversation.summary_status == 'READY', Conversation.deleted_at.is_(None),
+        Conversation.status != 'DELETED', Conversation.summary_retention_until > utcnow(),
+    ).order_by(Conversation.started_at.desc(), Conversation.id.desc()).limit(1))
+    if conversation_id is None:
+        return None, None
+    row = await access(db, actor, conversation_id)
+    return conversation_id, await summary.readable(db, row)
 
 
 def view(row):

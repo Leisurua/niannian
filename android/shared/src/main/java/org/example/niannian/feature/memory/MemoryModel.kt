@@ -45,17 +45,20 @@ class MemoryModel(private val gateway: MemoryGateway, private val taskScope: Cor
 
     suspend fun awaitIdle() { job?.join() }
 
-    fun bind(familyId: String, userId: String): Job? {
+    private var includeCandidates: Boolean? = null
+
+    fun bind(familyId: String, userId: String, includeCandidates: Boolean? = this.includeCandidates): Job? {
         if (current.value.familyId == familyId && current.value.userId == userId) return null
         clear()
+        this.includeCandidates = includeCandidates
         current.value = MemoryState(familyId = familyId, userId = userId)
         return refresh()
     }
 
-    private fun action(work: suspend (Int) -> Unit): Job? {
+    private fun action(preservePhoto: Boolean = false, work: suspend (Int) -> Unit): Job? {
         if (current.value.busy || current.value.familyId.isBlank()) return null
         val stamp = generation
-        current.value = current.value.copy(busy = true, error = "", message = "", photo = null)
+        current.value = current.value.copy(busy = true, error = "", message = "", photo = current.value.photo.takeIf { preservePhoto })
         job = (taskScope ?: viewModelScope).launch {
             try { work(stamp) }
             catch (cancelled: CancellationException) { throw cancelled }
@@ -77,12 +80,21 @@ class MemoryModel(private val gateway: MemoryGateway, private val taskScope: Cor
             (0 until (photos?.length() ?: 0)).map { photos!!.getJSONObject(it).getString("id") })
     }
 
-    private suspend fun load(stamp: Int) {
+    private suspend fun load(stamp: Int, retainSelection: Boolean = false) {
         val snapshot = current.value
-        val suffix = if (snapshot.candidates) "&pending_confirmation=true" else ""
-        val rows = gateway.list("/v1/memories?family_id=${snapshot.familyId}&limit=100$suffix").map(::item)
-        if (stamp == generation) current.value = current.value.copy(items = rows, selected = null, photo = null)
+        val path = "/v1/memories?family_id=${snapshot.familyId}&limit=100"
+        val visible = gateway.list(path + if (includeCandidates == null && snapshot.candidates) "&pending_confirmation=true" else "")
+        val pending = if (includeCandidates == true) gateway.list("$path&pending_confirmation=true") else emptyList()
+        val rows = (visible + pending).map(::item).distinctBy { it.id }
+        if (stamp == generation) current.value = current.value.copy(
+            items = rows, selected = current.value.selected?.takeIf { old -> retainSelection &&
+                rows.any { it.id == old.id && it.version == old.version } }, photo = snapshot.photo.takeIf { retainSelection && current.value.selected != null &&
+                rows.any { it.id == snapshot.selected?.id && it.version == snapshot.selected?.version } }
+        )
     }
+
+    fun refreshList() = action(preservePhoto = true) { load(it, retainSelection = true) }
+    fun dismissDetail() { current.value = current.value.copy(selected = null, photo = null) }
 
     fun refresh() = action { load(it) }
     fun showCandidates(value: Boolean): Job? {

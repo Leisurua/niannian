@@ -12,10 +12,16 @@ class ConnectionPolicyTest {
             assertThrows(IllegalArgumentException::class.java) { ConnectionPolicy.origin(it, false) }
         }
     }
-    @Test fun debugHttpIsOnlyForLoopbackAndEmulator() {
+    @Test fun debugHttpAllowsPrivateLanButRejectsPublicAndAmbiguousAddresses() {
         assertEquals("http://10.0.2.2:8000", ConnectionPolicy.origin("http://10.0.2.2:8000", true))
-        assertThrows(IllegalArgumentException::class.java) { ConnectionPolicy.origin("http://example.com", true) }
-        assertThrows(IllegalArgumentException::class.java) { ConnectionPolicy.origin("http://localhost.example.com", true) }
+        listOf("10.21.145.174", "192.168.1.20", "172.16.0.1", "172.31.255.254", "127.0.0.1", "localhost").forEach {
+            assertEquals("http://$it:8000", ConnectionPolicy.origin("http://$it:8000/", true))
+            assertThrows(IllegalArgumentException::class.java) { ConnectionPolicy.origin("http://$it:8000", false) }
+        }
+        listOf("example.com", "localhost.example.com", "172.15.0.1", "172.32.0.1", "192.169.1.1",
+            "10.0.0.256", "10.01.1.1", "2130706433", "0.0.0.0", "169.254.1.1").forEach {
+            assertThrows(IllegalArgumentException::class.java) { ConnectionPolicy.origin("http://$it", true) }
+        }
     }
     @Test fun invitationCannotEscapeTheApiPath() {
         assertEquals("fictional_invite_value", ConnectionPolicy.invitation(" fictional_invite_value "))
