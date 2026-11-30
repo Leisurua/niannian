@@ -705,7 +705,7 @@ UNIQUE `(message_id, recipient_member_id)`，索引 `(recipient_member_id, messa
 
 ## 迁移和生命周期
 
-保留现有全部 Alembic 历史，当前迁移头为 `20261121_password_accounts`。从 backend/ 运行 `python -m alembic upgrade head`；修改数据库时新增兼容迁移，不因为文档整理重写旧迁移或删除已有数据。普通功能修改不要求空库回退演练。
+保留现有全部 Alembic 历史，当前迁移头为 `20261130_voice_capacity`。从 backend/ 运行 `python -m alembic upgrade head`；修改数据库时新增兼容迁移，不因为文档整理重写旧迁移或删除已有数据。普通功能修改不要求空库回退演练。
 
 ### service_heartbeat
 
@@ -746,6 +746,6 @@ CHECK 限制状态为 UPLOADING、QUEUED、STYLIZING、PREPARING、RENDERING、R
 
 ## 家人音色
 
-voice_profile 保存每次制作版本、家庭/声音本人/录入者、样本哈希与私有对象键、本人批准时间、状态、供方工作空间/模型/音色句柄、到期和失败原因。每个家庭与声音本人只有一个 ACTIVE 版本；新版本启用后撤回旧版本并迁移选择。voice_preference 以家庭和老人账号为键，保存音色选择及 cloud_tts_allowed。task_outbox 增加 VOICE_GENERATE、VOICE_CLEANUP；声音原文和会话合成音频不写数据库。
+voice_profile 保存每次制作版本、家庭/声音本人/录入者、样本哈希与私有对象键、本人批准时间、状态、供方工作空间/模型/音色句柄、到期和失败原因。`20261130_voice_capacity` 将原单人单音色的唯一索引改为按家庭查询 ACTIVE 音色的部分索引。服务在家庭行锁内限制每个家庭发布最多五个 ACTIVE 音色，同一成员可保留多个。迁移保留已有音色和选择，已有五个或更多时需撤回到少于五个才能发布新音色。voice_preference 以家庭和老人账号为键，保存音色选择及 cloud_tts_allowed。task_outbox 增加 VOICE_GENERATE、VOICE_CLEANUP；声音原文和会话合成音频不写数据库。
 
 主动求助由 `20261101_elder_help_requests` 在线性迁移链中增加 `signal_event.failure_code`，前置为 `20261029_family_voices`。按钮事件不依赖会话，仍核对当前家庭成员、通知授权和原保留期；定期清理不能按“无会话来源”提前删除主动求助。

@@ -86,6 +86,54 @@ def test_owner_approval_publication_cloud_stream_and_revoke(system, monkeypatch)
         get_settings.cache_clear()
 
 
+def test_family_can_keep_five_published_voices_and_reuse_a_released_slot(system, monkeypatch):
+    client, _, factory, storage = system
+    family_id, child, child_headers, elder, elder_headers = household(client)
+    monkeypatch.setenv('APP_ENV', 'dev')
+    monkeypatch.setenv('FAMILY_VOICE_ENABLED', 'true')
+    monkeypatch.setenv('FAMILY_VOICE_WORKSPACE_ID', 'fictional')
+    monkeypatch.setenv('FAMILY_VOICE_API_KEY', 'fictional')
+    get_settings.cache_clear()
+    settings = get_settings()
+    provider = Provider()
+    paths = []
+    for number, (owner, headers) in enumerate([(child, child_headers)] * 3 + [(elder, elder_headers)] * 3):
+        response = post(client, '/v1/voice-profiles', headers,
+                        dict(family_id=family_id, owner_user_id=owner, display_name=f'测试音色 {number + 1}'))
+        assert response.status_code == 201
+        path = f"/v1/voice-profiles/{response.json()['id']}"
+        assert client.put(path + '/sample', headers=headers, content=sample()).status_code == 200
+        assert post(client, path + '/approve', headers).json()['status'] == 'QUEUED'
+        assert asyncio.run(worker.run_one(factory, storage, settings, provider=provider))
+        paths.append((path, headers))
+
+    for path, headers in paths[:5]:
+        assert post(client, path + '/activate', headers).json()['status'] == 'ACTIVE'
+        if path == paths[0][0]:
+            assert client.put('/v1/voice-preferences', headers=elder_headers, json={
+                'family_id': family_id, 'voice_profile_id': path.rsplit('/', 1)[1], 'cloud_tts_allowed': True,
+            }).status_code == 200
+
+    query = {'family_id': family_id, 'available': True}
+    response = client.get('/v1/voice-profiles', headers=elder_headers, params=query).json()
+    assert response['max_active_profiles'] == 5
+    offered = response['items']
+    assert {row['id'] for row in offered} == {path.rsplit('/', 1)[1] for path, _ in paths[:5]}
+    preference = client.get('/v1/voice-preferences', headers=elder_headers, params={'family_id': family_id}).json()
+    assert preference['voice_profile_id'] == paths[0][0].rsplit('/', 1)[1]
+    assert post(client, paths[0][0] + '/activate', child_headers).json()['status'] == 'ACTIVE'
+
+    sixth, sixth_headers = paths[5]
+    response = post(client, sixth + '/activate', sixth_headers)
+    assert response.status_code == 409
+    assert response.json()['error']['code'] == 'VOICE_LIMIT_REACHED'
+    assert client.get(sixth, headers=sixth_headers).json()['status'] == 'READY'
+    assert client.delete(paths[1][0], headers=child_headers).status_code == 202
+    assert post(client, sixth + '/activate', sixth_headers).json()['status'] == 'ACTIVE'
+    offered = client.get('/v1/voice-profiles', headers=elder_headers, params=query).json()['items']
+    assert {row['id'] for row in offered} == {path.rsplit('/', 1)[1] for path, _ in paths if path != paths[1][0]}
+
+
 def test_unapproved_expired_sample_cleanup_without_cloud_configuration(system):
     client, engine, factory, storage = system
     from sqlalchemy import text

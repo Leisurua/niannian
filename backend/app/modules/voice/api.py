@@ -16,7 +16,7 @@ async def listing(family_id: UUID, response: Response, available: bool = False,
                   actor=Depends(current_identity), db=Depends(transaction)):
     response.headers['Cache-Control'] = 'no-store'
     return {'items': await service.listing(db, actor, family_id, available),
-            'available': service.available(get_settings())}
+            'available': service.available(get_settings()), 'max_active_profiles': service.MAX_ACTIVE_VOICES}
 
 
 @router.post('/voice-profiles', status_code=201, operation_id='createVoiceProfile')
