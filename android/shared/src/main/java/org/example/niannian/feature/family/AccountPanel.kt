@@ -1,7 +1,6 @@
 package org.example.niannian.feature.family
 
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import android.provider.DocumentsContract
 import android.content.Context
@@ -17,6 +16,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import org.example.niannian.data.ApiFailure
+import org.example.niannian.ui.*
 import java.security.SecureRandom
 import java.util.Base64
 
@@ -62,7 +62,6 @@ internal fun AccountPanel(model: CompanionModel, clearPrivateCache: suspend () -
             finally { busy = false }
         }
     }
-    BackHandler { if (!busy) onBack() }
     fun query(value: JSONObject) = work("正在查询删除进度…") {
         try { deletionProgress(repo.deletionReceipt(value.getString("server"), value.getString("receipt_token"))) }
         catch (error: ApiFailure) {
@@ -118,17 +117,23 @@ internal fun AccountPanel(model: CompanionModel, clearPrivateCache: suspend () -
             "请核对查询服务器。"
         }
     }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("本人数据管理", fontSize = 28.sp)
-        Text("当前账户：" + state.userName.ifBlank { if (state.loggedIn) "已登录本人账户" else "未登录，仍可查询删除回执" })
+    NianNianBottomSheet("数据与注销", onBack, dismissEnabled = !busy) {
+        Caption("当前账户 · " + state.userName.ifBlank { if (state.loggedIn) "已登录本人账户" else "可查询删除回执" })
         if (busy) CircularProgressIndicator()
-        Text(message, fontSize = 20.sp)
-        Button(onClick = { exportOwner = state.userId; saveExport.launch("niannian-account.zip") }, enabled = !busy && state.userId.isNotBlank() && !state.busy) { Text("导出并保存 ZIP") }
-        Button(onClick = { confirmation = 1 }, enabled = !busy && state.userId.isNotBlank() && !state.busy) { Text("删除我的账户") }
-        activeReceipt?.let { value -> Button(onClick = { query(value) }, enabled = !busy) { Text("刷新删除进度") } }
-        Button(onClick = { openReceipt.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !busy) { Text("打开独立凭证 / 查询删除进度") }
-        Text("独立凭证等同查询权限，请妥善保管。供应商与备份未核验时，删除仍未完成。")
-        OutlinedButton(onClick = onBack, enabled = !busy) { Text("返回") }
+        Text(message)
+        if (state.loggedIn) {
+            val editable = !busy && state.userId.isNotBlank() && !state.busy
+            SoftButton("导出我的个人数据", Modifier.fillMaxWidth(), editable) {
+                exportOwner = state.userId
+                saveExport.launch("niannian-account.zip")
+            }
+            SoftButton("注销账号并删除数据", Modifier.fillMaxWidth(), editable, ink = Danger) { confirmation = 1 }
+        }
+        activeReceipt?.let { value -> SoftButton("刷新删除进度", Modifier.fillMaxWidth(), !busy) { query(value) } }
+        SoftButton("打开独立凭证 / 查询删除进度", Modifier.fillMaxWidth(), !busy) {
+            openReceipt.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+        }
+        Caption("独立凭证等同查询权限，请妥善保管。供应商与备份未核验时，删除仍未完成。")
     }
     if (confirmation > 0) AlertDialog(onDismissRequest = { if (!busy) confirmation = 0 },
         title = { Text(if (confirmation == 1) "删除账户的影响" else "再次确认删除本人账户") },

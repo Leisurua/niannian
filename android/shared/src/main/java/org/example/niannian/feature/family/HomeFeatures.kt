@@ -1,39 +1,31 @@
 package org.example.niannian.feature.family
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import org.example.niannian.core.common.parseApiInstant
 import org.example.niannian.feature.conversation.*
 import org.example.niannian.feature.memory.*
 import org.example.niannian.feature.notification.*
 import org.example.niannian.feature.message.*
 import org.example.niannian.feature.reminder.*
+import org.example.niannian.ui.*
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalTime
+import java.time.Duration
+import java.time.format.DateTimeFormatter
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
 internal enum class HomeFeature(val title: String) {
-    VOICES("家人声音"), REMINDERS("生活提醒"), MEMORIES("家庭记忆"), CHAT("和念念聊聊"),
-    CONVERSATION("主动陪伴与交流回顾"), NOTIFICATIONS("家人通知"), MESSAGES("家人留言"), REPORTS("统计与周报")
+    VOICES("家人声音"), REMINDERS("生活提醒"), NOTIFICATIONS("家人通知"),
+    MESSAGES("家人留言"), COMPOSE_MESSAGE("发送真人留言"), REPORTS("本周陪伴周报")
 }
 
 internal class HomeModels(
@@ -65,25 +57,44 @@ internal fun homeConnectionStatus(state: CompanionState): String =
         "🟢 已联机：${state.userName} · 家庭：${state.selected?.name}"
     else homeConnectionLabel(state)
 
+private fun familyRules(state: CompanionState, reminders: ReminderState, subject: String): List<org.json.JSONObject> {
+    val family = homeFamily(state)
+    if (state.offline || state.error.isNotBlank() || reminders.offline || family.isBlank() ||
+        reminders.family != family || reminders.user != state.userId || subject.isBlank()) return emptyList()
+    return reminders.rules.filter { it.optBoolean("active", true) && it.optString("owner_user_id") == subject }
+}
+
 internal fun homeFamilyReminderRows(state: CompanionState, reminders: ReminderState, subject: String,
-    now: Instant = Instant.now()): List<FamilyReminderRow> {
-    if (state.offline || state.error.isNotBlank() || reminders.offline || homeFamily(state).isBlank() ||
-        reminders.family != homeFamily(state) || reminders.user != state.userId || subject.isBlank()) return emptyList()
-    return reminders.rules.filter { it.optBoolean("active", true) && it.optString("owner_user_id") == subject }.map { rule ->
-        val zone = ZoneId.of(rule.getString("timezone"))
-        val day = if (rule.getString("recurrence_kind") == "ONCE") LocalDate.parse(rule.getString("start_date"))
-            else now.atZone(zone).toLocalDate()
-        val scheduled = day.atTime(LocalTime.parse(rule.getString("schedule_time_local"))).atZone(zone).toInstant()
-        val executions = rule.optJSONArray("executions")
-        val execution = (0 until (executions?.length() ?: 0)).map { executions!!.getJSONObject(it) }
+    now: Instant = Instant.now()): List<FamilyReminderRow> =
+    familyRules(state, reminders, subject).mapNotNull { row ->
+        val rule = parseRule(row)
+        val zone = ZoneId.of(rule.timezone)
+        val day = now.atZone(zone).toLocalDate()
+        val start = day.atStartOfDay(zone).toInstant()
+        val end = day.plusDays(1).atStartOfDay(zone).toInstant()
+        val scheduled = ReminderCalendar.occurrences(rule, start, end).firstOrNull()?.scheduledAt ?: return@mapNotNull null
+        val execution = row.optJSONArray("executions")?.objects().orEmpty()
             .firstOrNull { parseApiInstant(it.getString("scheduled_at")) == scheduled }
-        FamilyReminderRow(rule.getString("id"), rule.getString("schedule_time_local").take(5),
-            rule.getString("title"), rule.getString("content"), execution?.optString("feedback_status") == "DONE",
-            isMedication = rule.getString("type") == "MEDICATION")
-    }.sortedBy { it.time }.let { rows ->
-        val next = rows.firstOrNull { !it.done }?.id
-        rows.map { it.copy(isNext = it.id == next) }
-    }
+        FamilyReminderRow(row.getString("id"), row.getString("schedule_time_local").take(5),
+            row.getString("title"), row.getString("content"), execution?.optString("feedback_status") == "DONE")
+    }.sortedBy { it.time }
+
+internal fun homeNextFamilyReminder(state: CompanionState, reminders: ReminderState, subject: String,
+    now: Instant = Instant.now()): String? {
+    val next = familyRules(state, reminders, subject).mapNotNull { row ->
+        val rule = parseRule(row)
+        val zone = ZoneId.of(rule.timezone)
+        val start = maxOf(now, rule.startDate.atStartOfDay(zone).toInstant())
+        val executions = row.optJSONArray("executions")?.objects().orEmpty()
+        val completed = executions.filter { it.optString("feedback_status") in setOf("DONE", "SKIPPED", "LATER") }
+            .map { parseApiInstant(it.getString("scheduled_at")) }.toSet()
+        val scheduled = ReminderCalendar.occurrences(rule, start, start.plus(Duration.ofDays(366)))
+            .firstOrNull { !it.quiet && it.scheduledAt !in completed }?.scheduledAt
+        val snoozed = executions.asSequence().filter { it.optString("feedback_status") == "LATER" && !it.isNull("next_due_at") }
+            .map { parseApiInstant(it.getString("next_due_at")) }.filter { it >= now }.minOrNull()
+        listOfNotNull(scheduled, snoozed).minOrNull()?.atZone(zone)?.let { it to row.getString("title") }
+    }.minByOrNull { it.first.toInstant() } ?: return null
+    return next.first.format(DateTimeFormatter.ofPattern("M月d日 HH:mm")) + "  " + next.second
 }
 
 internal fun homeCurrentReminderCards(state: CompanionState, reminders: ReminderState,
@@ -140,12 +151,13 @@ internal fun BindHomeModels(state: CompanionState, account: CompanionModel, mode
         if (foreground && family.isNotBlank() && chat?.family == family && chat.user == state.userId &&
             chat.reminderRevision > 0 && !state.offline && state.error.isBlank()) models.reminders.refresh()
     }
-    val authorization = state.permissions.toString() + state.selfPermissions.toString() + state.members.toString()
+    val authorization = family + ":" + state.userId + state.permissions + state.selfPermissions + state.members
     LaunchedEffect(foreground, family, state.userId, state.busy, state.offline, state.error, subject, feature, authorization) {
         if (!foreground || family.isBlank()) { clear(); return@LaunchedEffect }
         if (state.busy) return@LaunchedEffect
-        models.reminders.bind(family, state.userId)
+        models.reminders.bind(family, state.userId, cachedFirst = state.offline)
         if (state.offline || state.error.isNotBlank()) {
+            if (!account.elder) models.reminders.hide()
             models.memories.clear(); models.conversation?.clear(); models.tools.clear(); models.notifications?.clear(); models.messages?.clear()
             return@LaunchedEffect
         }
@@ -153,7 +165,7 @@ internal fun BindHomeModels(state: CompanionState, account: CompanionModel, mode
             models.memories.clear(); models.conversation?.clear(); models.tools.clear(); models.notifications?.clear(); models.messages?.clear()
             checkedAuthorization = authorization
         }
-        models.memories.bind(family, state.userId)
+        models.memories.bind(family, state.userId, includeCandidates = true)
         models.messages?.bind(family, state.userId)
         if (subject.isNotBlank()) {
             models.tools.bind(family, subject)
@@ -169,144 +181,36 @@ internal fun BindHomeModels(state: CompanionState, account: CompanionModel, mode
             if (++ticks % 2 == 0) {
                 account.reload()
                 models.reminders.refresh()
-                models.memories.refresh()
+                models.memories.refreshList()
             }
         }
-    }
-}
-
-@Composable
-internal fun HomeCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface,
-        modifier = modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
-    }
-}
-
-@Composable
-internal fun HomeButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(28.dp),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(label, fontSize = 16.sp) }
-}
-
-@Composable
-internal fun HomeMemorySection(state: CompanionState, model: MemoryModel, subject: String = "",
-    onOpen: () -> Unit) {
-    val memory by model.state.collectAsState()
-    val items = homeMemoryItems(state, memory).filter { subject.isBlank() || it.subject == subject }
-    val enabled = homeFamily(state).isNotBlank() && !state.offline && state.error.isBlank() &&
-        !state.busy && !state.pendingWrite && !memory.busy && !memory.pending
-    HomeCard {
-        Text("家庭记忆", style = MaterialTheme.typography.headlineSmall)
-        Text("只有本人授权且已人工确认的记忆，才会用于陪伴。", fontSize = 14.sp)
-        if (memory.error.isNotBlank()) Text(memory.error, color = MaterialTheme.colorScheme.error)
-        if (memory.message.isNotBlank()) Text(memory.message)
-        if (memory.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (memory.pending) HomeButton("重试记忆操作", !memory.busy && !state.offline) { model.retry() }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { model.showCandidates(false) }, enabled = enabled) { Text("已确认记忆") }
-            OutlinedButton(onClick = { model.showCandidates(true) }, enabled = enabled) { Text("待确认候选") }
-        }
-        if (items.isEmpty() && !memory.busy) Text(when {
-            state.offline -> "离线时不展示家庭记忆。"
-            homeFamily(state).isBlank() -> "请先登录并加入家庭。"
-            memory.error.isNotBlank() -> "暂时无法读取，请检查当前授权后重试。"
-            memory.candidates -> "暂无可访问的待确认候选。"
-            else -> "暂无已确认且获准使用的记忆。"
-        })
-        items.take(6).forEach { item ->
-            OutlinedCard(onClick = { onOpen(); model.detail(item.id) }, enabled = enabled,
-                shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(item.title, style = MaterialTheme.typography.titleMedium)
-                    Text(item.content, maxLines = 3)
-                    Text(if (item.status == "PENDING") "待人工核对，不作为事实" else "已人工确认")
-                    if (item.attachments.isNotEmpty()) Text("${item.attachments.size} 张照片 · 点击查看")
-                }
-            }
-        }
-        HomeButton("添加记忆 / 查看全部与照片", enabled, onOpen)
     }
 }
 
 @Composable
 internal fun HomeFeatureSheet(feature: HomeFeature, state: CompanionState, models: HomeModels,
-    subjects: List<Pair<String, String>>, elder: Boolean, initialTopic: String? = null,
-    conversationId: String = "", startWithVoice: Boolean = false, onClose: () -> Unit) {
+    subjects: List<Pair<String, String>>, elder: Boolean, onClose: () -> Unit) {
     val family = homeFamily(state)
-    val unavailable = state.busy || state.offline || state.pendingWrite || state.error.isNotBlank()
-    val scope = rememberCoroutineScope()
-    var closing by remember { mutableStateOf(false) }
-    fun close() {
-        if (closing) return
-        val conversation = models.conversation?.takeIf { feature == HomeFeature.CHAT && it.state.value.id.isNotBlank() }
-        if (conversation == null) onClose() else {
-            closing = true
-            scope.launch {
-                conversation.end()
-                conversation.awaitIdle()
-                if (conversation.state.value.id.isBlank() && !conversation.state.value.busy) onClose()
-                else closing = false
+    if (family.isBlank() || state.offline || state.error.isNotBlank()) return
+    val unavailable = state.pendingWrite
+    val authorization = state.permissions.toString() + state.selfPermissions.toString() + state.members.toString()
+    NianNianBottomSheet(feature.title, onClose) {
+        when (feature) {
+            HomeFeature.VOICES -> org.example.niannian.feature.voice.LocalVoiceProfiles.current?.let {
+                org.example.niannian.feature.voice.FamilyVoicesPanel(it, family, state.userId, state.members)
+            }
+            HomeFeature.REPORTS -> WeeklyReportPanel(models.tools, family, subjects, elder, unavailable, authorization)
+            HomeFeature.REMINDERS -> ReminderManagementPage(models.reminders, family, state.userId, state.userId,
+                enabled = !unavailable && !state.busy)
+            HomeFeature.MESSAGES -> {
+                HomeLetterComposer(state, models.messages, elder)
+                SettingsDivider()
+                HomeLetterList(state, models.messages)
+            }
+            HomeFeature.COMPOSE_MESSAGE -> HomeLetterComposer(state, models.messages, elder)
+            HomeFeature.NOTIFICATIONS -> models.notifications?.let {
+                NotificationPanel(it, family, state.userId, subjects, unavailable, authorization, elder, manageLifecycle = false)
             }
         }
     }
-    Dialog(onDismissRequest = ::close,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        BackHandler(onBack = ::close)
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(feature.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(top = 12.dp))
-                TextButton(onClick = ::close, enabled = !closing) { Text(if (closing) "正在结束…" else "返回首页") }
-            }
-            Column(Modifier.weight(1f).then(if (feature == HomeFeature.CHAT) Modifier.fillMaxWidth()
-                else Modifier.verticalScroll(rememberScrollState())).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (family.isBlank()) Text("请先登录并确认加入家庭。") else when (feature) {
-                    HomeFeature.VOICES -> org.example.niannian.feature.voice.LocalVoiceProfiles.current?.let {
-                        org.example.niannian.feature.voice.FamilyVoicesPanel(it, family, state.userId, state.members)
-                    }
-                    HomeFeature.REPORTS -> WeeklyReportPanel(models.tools, family, subjects, elder, unavailable,
-                        state.permissions.toString() + state.selfPermissions.toString() + state.members.toString())
-                    HomeFeature.REMINDERS -> ReminderPanel(models.reminders, family, state.userId, subjects, unavailable, models.onNotifications)
-                    HomeFeature.MESSAGES -> models.messages?.let {
-                        MessagePanel(it, family, state.userId, elder, unavailable, manageLifecycle = false)
-                    }
-                    HomeFeature.MEMORIES -> MemoryPanel(models.memories, family, state.userId, subjects, unavailable)
-                    HomeFeature.CHAT -> models.conversation?.let { conversation ->
-                        val chat by conversation.state.collectAsState()
-                        var sent by remember(family, state.userId, initialTopic) { mutableStateOf(false) }
-                        LaunchedEffect(family, state.userId) {
-                            conversation.bind(family, state.userId)
-                            // Selection remains visible before explicitly starting the conversation.
-                        }
-                        LaunchedEffect(chat.connected) {
-                            if (chat.connected && initialTopic != null && !sent && !unavailable) {
-                                sent = true; conversation.input(initialTopic)
-                            }
-                        }
-                        ConversationPanel(conversation, family, state.userId, unavailable, startWithVoice)
-                    }
-                    HomeFeature.CONVERSATION -> {
-                        val conversation = models.conversation?.state?.collectAsState()?.value
-                        ConversationToolsPanel(models.tools, family, subjects, elder, unavailable,
-                            conversationId.ifBlank { conversation?.recapId?.ifEmpty { conversation.id }.orEmpty() })
-                    }
-                    HomeFeature.NOTIFICATIONS -> models.notifications?.let {
-                        NotificationPanel(it, family, state.userId, subjects, unavailable,
-                            state.permissions.toString() + state.members.toString(), elder = elder)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun HomeTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = lightColorScheme(
-        primary = Color(0xFFB0532D), onPrimary = Color.White, secondary = Color(0xFF4C5A42),
-        secondaryContainer = Color(0xFFDCE3D4), onSecondaryContainer = Color(0xFF2A2420),
-        background = Color(0xFFF6F1EA), surface = Color(0xFFFFFDF9), surfaceVariant = Color(0xFFEFE7DC),
-        onBackground = Color(0xFF2A2420), onSurface = Color(0xFF2A2420), outline = Color(0xFF857A70)
-    ), content = content)
 }

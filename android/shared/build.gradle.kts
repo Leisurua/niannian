@@ -15,6 +15,16 @@ if (apiOrigin.isNotEmpty()) {
     }
 }
 
+val debugApiOrigin = providers.gradleProperty("niannianDebugApiOrigin").orElse(apiOrigin).get().trim().trimEnd('/')
+if (debugApiOrigin.isNotEmpty()) {
+    val uri = URI(debugApiOrigin)
+    require(uri.scheme in setOf("https", "http") && uri.host != null && uri.rawUserInfo == null
+        && uri.rawPath.isEmpty() && uri.rawQuery == null && uri.rawFragment == null
+        && (uri.port == -1 || uri.port in 1..65535)) {
+        "niannianDebugApiOrigin must be an HTTP(S) origin without a path or credentials"
+    }
+}
+
 android {
     namespace = "org.example.niannian.shared"
     compileSdk = 35
@@ -22,6 +32,11 @@ android {
         minSdk = 26
         buildConfigField("String", "API_ORIGIN", "\"$apiOrigin\"")
         javaCompileOptions { annotationProcessorOptions { arguments["room.schemaLocation"] = "$projectDir/schemas" } }
+    }
+    buildTypes {
+        debug {
+            buildConfigField("String", "API_ORIGIN", "\"$debugApiOrigin\"")
+        }
     }
     buildFeatures {
         compose = true

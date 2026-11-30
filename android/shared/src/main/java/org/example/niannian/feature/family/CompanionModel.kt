@@ -17,7 +17,8 @@ import java.time.Instant
 
 data class FamilyChoice(val id: String, val name: String, val role: String, val status: String)
 data class Member(val id: String, val userId: String, val name: String, val role: String, val status: String, val version: Long, val permissions: List<String>)
-data class Permission(val id: String, val scope: String, val status: String, val version: Long, val expiry: String)
+data class Permission(val id: String, val scope: String, val status: String, val version: Long, val expiry: String,
+    val subject: String = "", val grantee: String = "")
 data class CompanionState(
     val busy: Boolean = false, val loggedIn: Boolean = false,
     val userId: String = "", val userName: String = "", val families: List<FamilyChoice> = emptyList(),
@@ -72,7 +73,19 @@ class CompanionModel(private val repository: FamilyRepository, val elder: Boolea
         home()
     }
 
+    fun loginDemo() = action {
+        repository.loginDemo(elder, deviceId)
+        current.value = CompanionState(busy = true, loggedIn = true)
+        home()
+    }
+
     private fun list(value: JSONArray): List<JSONObject> = (0 until value.length()).map { value.getJSONObject(it) }
+
+    private fun permission(value: JSONObject) = Permission(
+        value.getString("id"), value.getString("scope"), value.getString("status"), value.getLong("version"),
+        if (value.isNull("expires_at")) "" else value.getString("expires_at"),
+        value.getString("subject_user_id"), value.getString("grantee_user_id")
+    )
 
     private suspend fun home(selectedId: String? = current.value.selected?.id ?: repository.savedFamilyId().takeIf { it.isNotBlank() }) {
         val identity = repository.call("/v1/me")
@@ -82,9 +95,9 @@ class CompanionModel(private val repository: FamilyRepository, val elder: Boolea
         }
         val selected = choices.find { it.id == selectedId } ?: choices.firstOrNull()
         repository.noteFamily(selected?.id)
-        current.value = current.value.copy(loggedIn = true, userId = me.getString("id"), userName = me.getString("display_name"),
+        val snapshot = current.value.copy(loggedIn = true, userId = me.getString("id"), userName = me.getString("display_name"),
             families = choices, selected = selected, members = emptyList(), permissions = emptyList(), selfPermissions = emptyList(), creator = "", offline = false,
-            invite = "", canManageMembers = false,
+            invite = current.value.invite.takeIf { selected?.id == current.value.selected?.id }.orEmpty(), canManageMembers = false,
             invitationInviter = if (selected?.status == "PENDING" && selected.id == repository.invitationFamily())
                 repository.invitationInviter() else "")
         if (selected?.status == "ACTIVE") {
@@ -97,20 +110,21 @@ class CompanionModel(private val repository: FamilyRepository, val elder: Boolea
             val permissionCodes = (0 until codes.length()).map { codes.getString(it) }
             val admin = creator == me.getString("id") || "MEMBER_ADMIN" in permissionCodes
             val permissions = repository.readAll("/v1/consents?family_id=${selected.id}&limit=100")
-                .filter { if (elder) it.getString("subject_user_id") == current.value.userId && it.getString("grantee_user_id") == creator else true }
+                .filter { if (elder) it.getString("subject_user_id") == snapshot.userId && it.getString("grantee_user_id") == creator else
+                    it.getString("grantee_user_id") == snapshot.userId }
                 .groupBy { it.getString("subject_user_id") + it.getString("grantee_user_id") + it.getString("scope") }
                 .values.map { rows -> rows.maxBy { it.getLong("version") } }
-                .map { Permission(it.getString("id"), it.getString("scope"), it.getString("status"), it.getLong("version"), it.optString("expires_at", "")) }
+                .map(::permission)
             val members = if (!elder && (admin || "MEMBER_READ" in permissionCodes)) repository.readAll("/v1/families/${selected.id}/members?limit=100")
                 .map { item -> val codes = item.getJSONArray("permission_codes")
                     Member(item.getString("id"), item.getString("user_id"), item.optString("display_name"), item.getString("role"),
                         item.getString("status"), item.getLong("version"), (0 until codes.length()).map { codes.getString(it) }) } else emptyList()
-            val selfPermissions = if (elder) repository.readAll("/v1/consents?family_id=${selected.id}&subject_user_id=${current.value.userId}&grantee_user_id=${current.value.userId}&limit=100")
+            val selfPermissions = if (elder) repository.readAll("/v1/consents?family_id=${selected.id}&subject_user_id=${snapshot.userId}&grantee_user_id=${snapshot.userId}&limit=100")
                 .groupBy { it.getString("scope") }.values.map { rows -> rows.maxBy { it.getLong("version") } }
-                .map { Permission(it.getString("id"), it.getString("scope"), it.getString("status"), it.getLong("version"), it.optString("expires_at", "")) }
+                .map(::permission)
                 else emptyList()
-            current.value = current.value.copy(creator = creator, permissions = permissions, selfPermissions = selfPermissions, members = members, canManageMembers = admin)
-        }
+            current.value = snapshot.copy(creator = creator, permissions = permissions, selfPermissions = selfPermissions, members = members, canManageMembers = admin)
+        } else current.value = snapshot
     }
 
     fun reload() = action { home() }

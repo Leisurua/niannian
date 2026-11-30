@@ -157,6 +157,31 @@ def test_summary_denial_preserves_basic_conversation_and_never_stores_raw_text(s
         assert conn.execute(text('SELECT count(*) FROM task_outbox')).scalar() == 0
 
 
+def test_latest_summary_requires_reason_and_current_authorization(system):
+    client, engine, factory, _ = system
+    home = household(client)
+    path = f'/v1/families/{home[0]}/members/{home[3]}/latest-conversation-summary'
+    headers = {**home[2], 'X-Access-Reason': 'FOLLOW_UP'}
+    assert client.get(path, headers=home[2]).status_code == 422
+    assert client.get(path, headers=headers).status_code == 403
+    self_grant(client, home)
+    sharing = grant(client, home, 'CONVERSATION_SUMMARY')
+    assert client.get(path, headers=headers).json()['summary'] is None
+    converse(client, home)
+    newest = converse(client, home, '你是谁')
+    drain(factory)
+    response = client.get(path, headers=headers)
+    assert response.status_code == 200 and response.headers['cache-control'] == 'no-store'
+    assert response.json() == dict(family_id=home[0], owner_user_id=home[3], summary_status='READY', summary=summary.TOPICS[1])
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM audit_log WHERE action='CONVERSATION_READ' AND target_id=:id AND reason='FOLLOW_UP'"),
+                            {'id': newest}).scalar() == 1
+    _, outsider = login(client, 'demo-caregiver')
+    assert client.get(path, headers={**outsider, 'X-Access-Reason': 'FOLLOW_UP'}).status_code in (403, 404)
+    assert post(client, '/v1/consents/' + sharing + '/revoke', home[4]).status_code == 201
+    assert client.get(path, headers=headers).status_code == 403
+
+
 @pytest.mark.parametrize('change', ['self_revoke', 'reader_expiry', 'owner_membership', 'reader_membership', 'deleted', 'deleted_state', 'retention', 'other_family'])
 @pytest.mark.parametrize('provider', ['mock', 'openai_compatible'])
 def test_summary_current_permissions_and_resource_states(system, monkeypatch, change, provider):
@@ -272,6 +297,9 @@ def test_proactive_joint_confirmation_version_idempotency_and_owner_only_pause(s
     assert post(client, path + '/pause-today', home[2]).status_code == 403
     assert post(client, path + '/pause-today', home[4], key='pause').json()['paused_on']
     assert post(client, path + '/pause-today', home[4], key='pause').status_code == 200
+    assert post(client, path + '/pause-today', home[2], {'paused': False}).status_code == 403
+    assert post(client, path + '/pause-today', home[4], {'paused': False}, key='resume').json()['paused_on'] is None
+    assert post(client, path + '/pause-today', home[4], {'paused': False}, key='resume').json()['confirmed']
     assert client.put(path, headers={**home[2], 'If-Match': str(version)}, json=body | {'daily_cap': 2}).json()['confirmed'] is False
     assert client.put(path, headers={**home[2], 'If-Match': str(version)}, json=body).status_code == 409
     assert client.put(path, headers={**home[2], 'If-Match': str(version + 1)}, json=body | {'daily_cap': 4}).status_code == 422

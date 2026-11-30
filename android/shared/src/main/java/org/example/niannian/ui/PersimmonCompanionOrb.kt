@@ -1,4 +1,6 @@
-package org.example.niannian.feature.conversation
+package org.example.niannian.ui
+
+import org.example.niannian.feature.conversation.CompanionPhase
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -15,35 +17,16 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-private val Persimmon300 = Color(0xFFE79B72)
-
 @Composable
 fun PersimmonCompanionOrb(
     size: Dp = 148.dp,
     phase: CompanionPhase = CompanionPhase.IDLE,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    animated: Boolean = true
 ) {
     val listening = phase == CompanionPhase.LISTENING
     val mouth = if (phase == CompanionPhase.SPEAKING) speakingMouth() else 0f
-    val transition = rememberInfiniteTransition(label = "orbTransition")
-    val breatheScale by transition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.045f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(if (listening) 1200 else 2500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "breatheScale"
-    )
-    val rippleProgress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(if (listening) 2200 else 3600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "rippleProgress"
-    )
+    val (breatheScale, rippleProgress) = if (animated) orbMotion(listening) else 1f to 0f
 
     Box(
         modifier = modifier.size(size),
@@ -216,4 +199,29 @@ private fun speakingMouth(): Float {
     val opening by transition.animateFloat(0f, 1f,
         infiniteRepeatable(tween(160, easing = LinearEasing), RepeatMode.Reverse), label = "mouthOpening")
     return opening
+}
+
+@Composable
+private fun orbMotion(listening: Boolean): Pair<Float, Float> {
+    val transition = rememberInfiniteTransition(label = "orbTransition")
+    val breatheScale by transition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.045f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (listening) 1200 else 2500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "breatheScale"
+    )
+    val rippleProgress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (listening) 2200 else 3600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "rippleProgress"
+    )
+
+    return breatheScale to rippleProgress
 }

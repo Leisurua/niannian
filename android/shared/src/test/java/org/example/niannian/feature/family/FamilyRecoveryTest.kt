@@ -205,7 +205,7 @@ class FamilyRecoveryTest {
         assertTrue(runCatching { api.repository.requestHelp(family, firstKey) }.isFailure)
         assertEquals(firstKey, api.store.load().getString("help_key"))
         assertFalse(api.repository.hasPending())
-        val restored = FamilyRepository(api.store, false) { url -> Connection(url) { request ->
+        val restored = FamilyRepository(api.store, false, accountOrigin = "") { url -> Connection(url) { request ->
             assertEquals(firstKey, request.getRequestProperty("Idempotency-Key"))
             assertEquals(family, JSONObject(request.sentBody.toString("UTF-8")).getString("family_id"))
             Reply(body = JSONObject().put("duplicate", true))
