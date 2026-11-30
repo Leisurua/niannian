@@ -1,6 +1,7 @@
 """Connection-scoped speech; a single socket writer owns all event sequences."""
 import asyncio
 import base64
+from time import monotonic
 from uuid import uuid4
 
 from app.integrations.family_voice import CosyVoice
@@ -9,6 +10,9 @@ from app.modules.auth.service import authenticate
 from app.modules.account.service import note_possible_copy, send_gate
 from app.modules.memory import rag
 from app.modules.voice import service as voices
+
+PCM_BYTES_PER_SECOND = 48_000  # 24 kHz, 16-bit mono.
+MAX_AUDIO_LEAD_SECONDS = 2.0
 
 
 class Speech:
@@ -108,17 +112,25 @@ class Speech:
                     raise ValueError('Voice provider configuration changed')
                 provider = self.provider or CosyVoice(self.settings)
                 await self.queue.put(('tts.start', {'format': 'pcm_s16le', 'sample_rate': 24000, 'channels': 1}))
-                async for pcm in provider.stream(self.text, provider_voice_id, self.speed):
-                    for offset in range(0, len(pcm), 8192):
-                        chunk = pcm[offset:offset + 8192]
-                        await self.queue.put(('tts.chunk', {'audio': base64.b64encode(chunk).decode('ascii')}))
-                        await asyncio.sleep(len(chunk) / 48000)
+                await self._enqueue_pcm(provider.stream(self.text, provider_voice_id, self.speed))
                 await self.queue.put(('tts.end', {}))
         except asyncio.CancelledError:
             raise
         except Exception:
             await self.queue.put(('tts.error', {'code': 'VOICE_PROVIDER_UNAVAILABLE',
                 'message': '家人声音暂不可用，已改用普通声音。', 'fallback_text': self.text}))
+
+    async def _enqueue_pcm(self, stream):
+        audio_end = monotonic()
+        async for pcm in stream:
+            for offset in range(0, len(pcm), 8192):
+                chunk = pcm[offset:offset + 8192]
+                now = monotonic()
+                audio_end = max(audio_end, now) + len(chunk) / PCM_BYTES_PER_SECOND
+                delay = audio_end - now - MAX_AUDIO_LEAD_SECONDS
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                await self.queue.put(('tts.chunk', {'audio': base64.b64encode(chunk).decode('ascii')}))
 
     async def drain(self, db, actor, row):
         invalid = await self.validate(db, actor, row)

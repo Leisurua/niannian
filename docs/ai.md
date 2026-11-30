@@ -115,6 +115,6 @@ Mock 模式保留有限短语；诈骗组合和明确求助继续由独立确定
 
 新增家人音色录入、本人批准云制作、试听确认启用和老人选择；每人每家庭一个启用版本，代录者不能代授权。云端使用百炼北京区 cosyvoice-v3.5-flash；默认关闭，不把 Mock 标为复刻成功。真实相似度和双端设备体验仍需获准样本实测。
 
-会话保留文字输入协议；客户端以 session.start.audio_capabilities=["pcm_v1"] 协商输出音频。assistant.text.speech_mode 为 device/cloud/none，旧客户端保留系统朗读；新客户端接收 tts.start/chunk/end/error，使用 playback_id 与 in_reply_to 丢弃迟到音频。PCM 为 24 kHz、16-bit 单声道，每块最多 8192 字节，经 Base64 传输。只合成最终获准文本；当前服务端 MockTTS 不承担真实音频输出，真实链路位于 conversation/speech.py。
+会话保留文字输入协议；客户端以 session.start.audio_capabilities=["pcm_v1"] 协商输出音频。assistant.text.speech_mode 为 device/cloud/none，旧客户端保留系统朗读；新客户端接收 tts.start/chunk/end/error，使用 playback_id 与 in_reply_to 丢弃迟到音频。PCM 为 24 kHz、16-bit 单声道，每块最多 8192 字节，经 Base64 传输。后端允许相对播放进度提前发送约两秒的音频，并在发送每段前复验权限。Android 起播前在内存缓存约 400 毫秒；短回复收到结束包即可播放，打断时清空缓存。只合成最终获准文本；当前服务端 MockTTS 不承担真实音频输出，真实链路位于 conversation/speech.py。
 
 voice.select 切换本人已获准音色，不清空对话；voice.selected 确认切换，音频事件携带 voice_profile_id，客户端丢弃旧音色包；text.input、repeat、slow_down 可携带 speech_rate（0.5—2）。音色选择按账号/家庭共享。录音、云端处理与生命周期边界见 security.md，配置见 deployment.md。

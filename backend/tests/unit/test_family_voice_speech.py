@@ -7,6 +7,37 @@ from app.modules.conversation.speech import Speech
 from app.modules.conversation import speech as module
 
 
+def test_pcm_sends_a_bounded_lead_and_refills_after_provider_delay(monkeypatch):
+    now = 0.0
+    emitted_at = []
+
+    async def advance(seconds):
+        nonlocal now
+        now += seconds
+
+    async def provider():
+        for index in range(7):
+            if index == 5:
+                await advance(0.35)
+            yield bytes(4_800)
+
+    async def record(event):
+        assert event[0] == 'tts.chunk'
+        emitted_at.append(now)
+
+    monkeypatch.setattr(module, 'monotonic', lambda: now)
+    monkeypatch.setattr(module, 'MAX_AUDIO_LEAD_SECONDS', 0.3)
+    monkeypatch.setattr(module.asyncio, 'sleep', advance)
+
+    async def run():
+        state = Speech(None, '', None, 'conversation')
+        monkeypatch.setattr(state.queue, 'put', record)
+        await state._enqueue_pcm(provider())
+
+    asyncio.run(run())
+    assert emitted_at == pytest.approx([0, 0, 0, 0.1, 0.2, 0.55, 0.55])
+
+
 @pytest.mark.parametrize('voice,memory,cloud,fallback', [
     (False, True, True, ''), (True, False, True, ''),
     (True, True, False, 'authorized reply'),
