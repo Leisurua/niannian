@@ -1,14 +1,21 @@
 import asyncio
 from io import BytesIO
 import json
+from pathlib import Path
+from uuid import UUID, uuid4
 import wave
 from zipfile import ZipFile
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from app.main import app
 from app.modules.voice import worker
+from app.modules.voice.models import VoicePreference, VoiceProfile
 from app.platform.config import get_settings
 from backend.tests.support import URL, household, post, start, ws_frame
+from sqlalchemy import insert, select, text
+from sqlalchemy.exc import DBAPIError
 
 pytestmark = pytest.mark.skipif(not URL, reason='Disposable PostgreSQL required')
 
@@ -132,6 +139,39 @@ def test_family_can_keep_five_published_voices_and_reuse_a_released_slot(system,
     assert post(client, sixth + '/activate', sixth_headers).json()['status'] == 'ACTIVE'
     offered = client.get('/v1/voice-profiles', headers=elder_headers, params=query).json()['items']
     assert {row['id'] for row in offered} == {path.rsplit('/', 1)[1] for path, _ in paths if path != paths[1][0]}
+
+
+def test_voice_capacity_downgrade_preserves_active_voices_and_selection(system, monkeypatch):
+    client, engine, _, _ = system
+    family, owner, _, elder, _ = household(client)
+    family_id, owner_id, elder_id = map(UUID, (family, owner, elder))
+    selected_id, other_id = uuid4(), uuid4()
+    with engine.begin() as db:
+        db.execute(insert(VoiceProfile), [
+            dict(id=profile_id, family_id=family_id, owner_user_id=owner_id, creator_user_id=owner_id,
+                 display_name=label, status='ACTIVE')
+            for profile_id, label in ((selected_id, '虚构音色一'), (other_id, '虚构音色二'))
+        ])
+        db.execute(insert(VoicePreference), dict(family_id=family_id, owner_user_id=elder_id,
+            voice_profile_id=selected_id, cloud_tts_allowed=True))
+
+    backend = Path(__file__).resolve().parents[2]
+    config = Config(str(backend / 'alembic.ini'))
+    config.set_main_option('script_location', str(backend / 'alembic'))
+    monkeypatch.setenv('DATABASE_URL', URL)
+    get_settings.cache_clear()
+    with pytest.raises(DBAPIError, match='Cannot downgrade voice capacity'):
+        command.downgrade(config, '20261121_password_accounts')
+
+    with engine.connect() as db:
+        rows = db.execute(select(VoiceProfile.id, VoiceProfile.status)
+                          .where(VoiceProfile.family_id == family_id)).all()
+        assert dict(rows) == {selected_id: 'ACTIVE', other_id: 'ACTIVE'}
+        assert db.scalar(select(VoicePreference.voice_profile_id)
+                         .where(VoicePreference.family_id == family_id)) == selected_id
+        assert db.scalar(text("SELECT to_regclass('ix_voice_active_family') IS NOT NULL"))
+        assert db.scalar(text("SELECT to_regclass('uq_voice_active') IS NULL"))
+        assert db.scalar(text('SELECT version_num FROM alembic_version')) == '20261130_voice_capacity'
 
 
 def test_unapproved_expired_sample_cleanup_without_cloud_configuration(system):

@@ -707,6 +707,8 @@ UNIQUE `(message_id, recipient_member_id)`，索引 `(recipient_member_id, messa
 
 保留现有全部 Alembic 历史，当前迁移头为 `20261130_voice_capacity`。从 backend/ 运行 `python -m alembic upgrade head`；修改数据库时新增兼容迁移，不因为文档整理重写旧迁移或删除已有数据。普通功能修改不要求空库回退演练。
 
+降级 `20261130_voice_capacity` 前，迁移会检查同一家庭内是否有成员拥有多个 ACTIVE 音色。如果存在，降级会中止，不修改已有音色或长辈选择。此时保留当前数据库结构，并使用与该结构兼容的后端版本修复，不要自动撤回音色以强行降级。
+
 ### service_heartbeat
 
 每种长运行服务只保留当前实例的 `instance_id`、`started_at` 和 `last_seen_at`。普通 worker 每隔数秒 UPSERT `service=worker`；正常退出仅在实例仍为本人时删除，避免旧实例覆盖或删除新实例心跳。`/health/ready` 和容器 healthcheck 只公开状态与心跳年龄，不公开实例标识。

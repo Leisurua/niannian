@@ -16,6 +16,24 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Prevent new publications between the check and restoring the unique index.
+    # This lock is held until the migration transaction commits or rolls back.
+    op.execute('LOCK TABLE voice_profile IN ACCESS EXCLUSIVE MODE')
+    op.execute("""
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM voice_profile
+                WHERE status = 'ACTIVE'
+                GROUP BY family_id, owner_user_id
+                HAVING COUNT(*) > 1
+            ) THEN
+                RAISE EXCEPTION 'Cannot downgrade voice capacity: a family member has multiple active voices.'
+                    USING HINT = 'Keep the current schema and deploy a compatible recovery build.';
+            END IF;
+        END;
+        $$
+    """)
     op.create_index('uq_voice_active', 'voice_profile', ['family_id', 'owner_user_id'], unique=True,
                     postgresql_where=sa.text("status = 'ACTIVE'"))
     op.drop_index('ix_voice_active_family', table_name='voice_profile')
