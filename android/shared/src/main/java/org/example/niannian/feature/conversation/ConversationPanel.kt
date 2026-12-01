@@ -226,6 +226,7 @@ fun ConversationPanel(model: ConversationModel, familyId: String, userId: String
                     }
                 }
                 org.example.niannian.feature.voice.LocalVoiceProfiles.current?.let {
+                    org.example.niannian.feature.voice.SyncConversationVoice(it, model, familyId, userId)
                     org.example.niannian.feature.voice.VoicePicker(it, model, familyId, userId)
                 }
                 if (state.proactiveInvitationId.isNotBlank()) {

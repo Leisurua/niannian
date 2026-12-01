@@ -21,10 +21,16 @@ def test_wss_owner_identity_reconnect_replay_and_end(system):
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect(path, headers=home[2]): pass
     with client.websocket_connect(path, headers=home[4]) as ws:
-        ready = ws.receive_json(); assert ready['type'] == 'session.ready'
+        ready = ws.receive_json()
+        assert ready['type'] == 'session.ready'
+        assert ready['payload']['llm_mode'] == 'mock'
         ws.send_json(ws_frame(cid, 'session.start', 1, {'client_session_id':'fictional-client', 'input_mode':'TEXT'}))
         assert ws.receive_json()['type'] == 'session.ready'
-        identity = ws.receive_json(); assert 'Mock' in identity['payload']['text']
+        identity = ws.receive_json()
+        assert identity['type'] == 'assistant.text'
+        assert identity['payload']['source_labels'] == ['Mock']
+        assert '念念 AI' in identity['payload']['text']
+        assert '预设回复' in identity['payload']['text']
         ws.send_json(ws_frame(cid, 'text.input', 2, {'text':'虚构输入不应持久化'}))
         assert ws.receive_json()['payload']['state'] == 'THINKING'
         assert ws.receive_json()['type'] == 'assistant.text'

@@ -194,10 +194,12 @@ internal fun HomeFeatureSheet(feature: HomeFeature, state: CompanionState, model
     if (family.isBlank() || state.offline || state.error.isNotBlank()) return
     val unavailable = state.pendingWrite
     val authorization = state.permissions.toString() + state.selfPermissions.toString() + state.members.toString()
-    NianNianBottomSheet(feature.title, onClose) {
+    val title = if (elder && feature == HomeFeature.VOICES) "管理我的声音" else feature.title
+    NianNianBottomSheet(title, onClose) {
         when (feature) {
             HomeFeature.VOICES -> org.example.niannian.feature.voice.LocalVoiceProfiles.current?.let {
-                org.example.niannian.feature.voice.FamilyVoicesPanel(it, family, state.userId, state.members)
+                val members = if (elder) state.members.filter { member -> member.userId == state.userId } else state.members
+                org.example.niannian.feature.voice.FamilyVoicesPanel(it, family, state.userId, members)
             }
             HomeFeature.REPORTS -> WeeklyReportPanel(models.tools, family, subjects, elder, unavailable, authorization)
             HomeFeature.REMINDERS -> ReminderManagementPage(models.reminders, family, state.userId, state.userId,

@@ -274,7 +274,7 @@ internal fun ElderDesignHome(state: CompanionState, model: CompanionModel, model
             Caption("小念始终以 AI 身份陪伴。您可随时撤回对形象或声音的授权。")
             if (linked) {
                 AvatarControls()
-                SoftButton("管理家人声音", Modifier.fillMaxWidth()) { sheet = ""; feature = HomeFeature.VOICES }
+                SoftButton("管理我的声音", Modifier.fillMaxWidth()) { sheet = ""; feature = HomeFeature.VOICES }
             } else Caption("连接家庭后可管理自定义形象和声音。")
         }
         "contacts" -> NianNianBottomSheet("紧急联系人", { sheet = "" }) {

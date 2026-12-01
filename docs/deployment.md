@@ -158,9 +158,9 @@ AVATAR_IMAGE_TIMEOUT=300
 AVATAR_RENDER_TIMEOUT=300
 ```
 
-当前选用 `doubao-seedream-5-0-pro-260628`，调用 `/images/generations`，上传照片为 Base64 Data URI，固定请求正方形 `2048x2048`、PNG、`response_format=b64_json`，后续仍由服务端抠图和整理到 THA3 布局。参数见 [Seedream 5.0 pro 官方说明](https://docs.volcengine.com/docs/ark/seedream-5-0-pro?lang=zh)。本地未填密钥时保持 `AVATAR_GENERATION_ENABLED=false`；填入方舟 API Key 后改为 true，并重启 API 和两个 worker。不要复用聊天 LLM 的密钥，也不要把密钥发到聊天中。
+当前选用 `doubao-seedream-5-0-pro-260628`，调用 `/images/generations`，上传照片为 Base64 Data URI，请求正方形 `1024x1024` JPEG、`response_format=b64_json`。服务端抠图后整理为 THA3 输入，保留透明背景。任务保留内容审核、访问权限、配额、供应商异常及连接中断的错误码；不保存供应商返回的原始错误文本。参数见 [Seedream 5.0 pro 官方说明](https://docs.volcengine.com/docs/ark/seedream-5-0-pro?lang=zh)。本地未填密钥时保持 `AVATAR_GENERATION_ENABLED=false`；填入方舟 API Key 后改为 true，并重启相关服务。不要复用聊天 LLM 的密钥，也不要把密钥发到聊天中。
 
-2026-10-27 已用[公开 Grace Hopper 肖像](https://commons.wikimedia.org/wiki/File:Grace_Hopper.jpg)完成一次真实豆包图生图（约 85 秒），再抠图并以 GPU THA3 生成四态包；原图为 James S. Davis 摄、美国海军公开作品，结果为 AI 改编测试素材，不随 APK 分发。写实老人动漫脸使用 OpenCV 自带正面检测作为动漫检测未命中时的回退，不额外下载模型；仍拒绝多人或无脸图片。Android 真机上传、选择器返回和确认启用尚待联测。
+2026-10-27 已用[公开 Grace Hopper 肖像](https://commons.wikimedia.org/wiki/File:Grace_Hopper.jpg)完成一次真实豆包图生图（约 85 秒），再抠图并以 GPU THA3 生成四态包；原图为 James S. Davis 摄、美国海军公开作品，结果为 AI 改编测试素材，不随 APK 分发。动漫检测未找到人脸时，回退到 OpenCV 正面检测和局部对比度校正。可把 [OpenCV 的 YuNet 权重](https://huggingface.co/opencv/opencv_zoo/blob/d4938dfc9d4ec5d098bfa33e98b3f3345a236586/models/face_detection_yunet/face_detection_yunet_2023mar.onnx)下载到同一 `preprocess/` 目录，文件名为 `face_detection_yunet_2023mar.onnx`，SHA-256 为 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`。YuNet 在前面的检测均无结果时本机运行。多人、无脸、定位和抠图失败使用不同错误码。Android 真机上传、选择器返回和确认启用尚待联测。
 
 API 和两个 worker 使用相同数据库、私有存储、签名密钥和图像配置。还需将 `.env.example` 中五个路径项设为 GPU 主机的绝对路径，分别指向 `venv/Scripts/python.exe`、`upstream/`、`models/separable_float/`、`preprocess/lbpcascade_animeface.xml`、`preprocess/`。u2netp 支持位于该目录下的 `u2netp.onnx` 或 `models/u2netp/u2netp.onnx`。保存后重启 API/worker，并执行迁移。
 
@@ -170,7 +170,7 @@ python -m app.worker.main --serve          # 普通任务与文件清理
 python -m app.worker.main --avatar --serve # 单 GPU 顺序处理照片任务
 ```
 
-GPU worker 使用同一份后端源码与业务规则，通过配置的独立 Python 执行抠图和推理。Linux 可在 GPU 主机安装同一环境，将 Python 路径改为 `venv/bin/python`；现有普通 API/worker 容器不含 CUDA，不能直接充当 GPU worker。没有运行 `--avatar` 时制作任务保持等待。生成请求不自动重试，处理失败后由本人取消并重选；未确认任务 24 小时到期。服务端清理和外部副本边界见 [安全说明](security.md#tha3-本机形象)。
+GPU worker 使用同一份后端源码与业务规则，通过配置的独立 Python 执行抠图和推理。Linux 的 Python 路径改为 `venv/bin/python`。如果 API 主机和 GPU 主机分离，在 API 主机设置 `AVATAR_WORKER_EXTERNAL=true`，并让两台主机使用相同的图像供应商、URL 和模型。图像 API 密钥和渲染路径只配在运行 `--avatar` 的 GPU 主机上。GPU 主机可以通过仅监听回环地址的 SSH 隧道访问云端私有数据库和存储，手机仍通过原 HTTPS 地址连接。没有运行 `--avatar` 时制作任务保持等待。生成请求不自动重试，处理失败后由本人取消并重选；未确认任务 24 小时到期。服务端清理和外部副本边界见 [安全说明](security.md#tha3-本机形象)。
 
 准备一张 512×512 的透明背景 RGBA PNG 动漫立绘；角色正面直立，头部按上游规范位于图片上半部中央的 128×128 区域，手不要遮挡脸部。脚本检查尺寸与透明背景，但不能自动判断立绘布局或人物还原质量。使用自己的立绘生成新角色包：
 
@@ -415,12 +415,14 @@ docker compose --env-file infra/linux/.env -f infra/linux/docker-compose.yml dow
 
 ## 家人音色联调
 
-Android 家属端在「守护」首页或底部「家庭设置」打开「家人声音 · 音色克隆」。老人端登录并加入家庭后，在底部「聊聊」打开「选择／试听家人声音」。如果页面提示当前服务未开启，检查手机连接的后端环境和音色配置。
+Android 家属端在「家庭 → 家人声音与陪伴形象 → 家人声音」录入、试听和管理音色。老人端在「我的 → 陪伴形象与声音 → 管理我的声音」处理本人的录音、授权、试听发布和撤回，也可在「聊聊」打开「陪伴声音」试听和选择家人音色。Windows 老人端在对话窗口的「管理我的声音」页处理本人录音。若页面提示服务未开启，检查设备连接的后端环境与音色配置。
 
 没有配置百炼凭据时，在项目根目录的本机终端运行 `.\.venv\Scripts\python.exe scripts/configure_family_voice.py`，按提示输入北京地域业务空间 ID 和 API Key（隐藏输入）。脚本先查询音色列表验证鉴权，成功后才保存本机 `.env` 并开启 FAMILY_VOICE_ENABLED；失败不修改配置。`--check` 仅检查已有配置。不要通过聊天、命令行参数或 Git 提交密钥。配置后以 APP_ENV=dev 重启 API 和普通 worker。此检查只验证音色管理鉴权，不代表合成模型权限与真实音色效果已通过验收。获取凭据见[百炼官方说明](https://help.aliyun.com/zh/model-studio/get-api-key/)。
 
-沿用 API、普通 worker、PostgreSQL 和私有 S3 存储；升级前执行 Alembic 迁移。设置 APP_ENV=dev、FAMILY_VOICE_ENABLED=true、FAMILY_VOICE_WORKSPACE_ID（百炼北京业务空间）和 FAMILY_VOICE_API_KEY。模型固定 cosyvoice-v3.5-flash，客户端不配置密钥。修改业务空间不能继续使用旧空间的音色，需使用原配置清理后重新制作。未配置时录入入口明确提示制作不可用。
+沿用 API、普通 worker、PostgreSQL 和私有 S3 存储。部署前执行 Alembic 迁移。在实际运行环境设置 `APP_ENV=dev`、`FAMILY_VOICE_ENABLED=true`、`FAMILY_VOICE_WORKSPACE_ID`（百炼北京业务空间）和 `FAMILY_VOICE_API_KEY`。使用 Linux Compose 时写入服务器的 `infra/linux/.env`，重新运行部署脚本，API 和 worker 会收到相同配置。客户端不配置密钥，模型固定 `cosyvoice-v3.5-flash`。换业务空间前，先使用原空间配置撤回并清理旧音色，再重新制作。
+
+自定义启动脚本设置的环境变量优先于 `.env`。如果 `.env` 已开启音色服务，手机仍提示未配置，请检查启动脚本是否覆盖了 `FAMILY_VOICE_ENABLED`，并用实际启动配置核对 API 和 worker 后再重试原录音。
 
 家属双端录制 24 kHz、16-bit 单声道 WAV（10—60 秒，建议 15—20 秒），本人批准后由普通 worker 制作；READY 后本人试听并启用。老人同意云端文本处理且已有 VOICE 自授权后选择使用。Android 沿用当前会话的识别路径；Windows 本次使用文字输入，sounddevice 负责录放音、websockets 负责会话连接，系统普通声音不可用则保留文字。Windows 使用 requirements/pyproject 中声明的依赖后重新打包，验证 PortAudio DLL 随包提供。
 
-至少两位知情测试者完成录入、代录确认、试听启用、双端选择、打断和撤回后，才能记录真实音色闭环验收通过。没有获准样本或未开通模型时，只报告代码与模拟适配器测试结果，不报告真实复刻验收成功。
+百炼公开示例可用于验证音色创建、合成与删除。真实家庭场景验收由两位知情测试者在目标设备完成录入、代录确认、试听启用、双端选择、打断和撤回。

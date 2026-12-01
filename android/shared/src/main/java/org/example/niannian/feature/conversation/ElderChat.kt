@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import org.example.niannian.feature.family.NianNianIcons
 import org.example.niannian.ui.*
 import org.example.niannian.feature.voice.LocalVoiceProfiles
+import org.example.niannian.feature.voice.SyncConversationVoice
 import org.example.niannian.feature.voice.VoicePicker
 
 @Composable
@@ -69,8 +70,11 @@ internal fun ElderChat(model: ConversationModel, tools: ConversationToolsModel, 
         }
     }
     if (usage) ConversationUsageDialog(false, state.llmMode) { usage = false }
-    if (voiceOptions) NianNianBottomSheet("陪伴声音", { voiceOptions = false }) {
-        LocalVoiceProfiles.current?.let { VoicePicker(it, model, family, user) }
+    LocalVoiceProfiles.current?.let { profiles ->
+        SyncConversationVoice(profiles, model, family, user)
+        if (voiceOptions) NianNianBottomSheet("陪伴声音", { voiceOptions = false }) {
+            VoicePicker(profiles, model, family, user)
+        }
     }
     val list = rememberLazyListState()
     LaunchedEffect(matching, state.messages.size, warning) {
