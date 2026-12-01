@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -167,9 +168,12 @@ internal fun MemoryPage(model: MemoryModel, family: String, user: String, subjec
     }
     if (photoOpen != null && selected != null && photoOpen in selected.attachments) {
         val photo = state.photo
-        val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, photo) {
-            value = photo?.let { bytes ->
-                withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
+        var bitmap by remember(photo) { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(photo) {
+            if (photo != null) {
+                bitmap = withContext(Dispatchers.Default) {
+                    BitmapFactory.decodeByteArray(photo, 0, photo.size)?.asImageBitmap()
+                }
             }
         }
         Dialog(onDismissRequest = { photoOpen = null }, properties = DialogProperties(usePlatformDefaultWidth = false,
