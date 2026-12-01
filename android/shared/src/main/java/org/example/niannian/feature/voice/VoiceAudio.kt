@@ -9,22 +9,61 @@ import android.os.Looper
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+import okio.Buffer
+
+internal class PcmBuffer(private val capacityBytes: Long = 24_000L * 2 * 300) {
+    private val pending = Buffer()
+    private val lock = ReentrantLock()
+    private val readable = lock.newCondition()
+    private var ended = false
+
+    fun append(data: ByteArray): Boolean = lock.withLock {
+        if (ended) return true
+        if (pending.size + data.size > capacityBytes) return false
+        pending.write(data)
+        readable.signal()
+        true
+    }
+
+    fun read(output: ByteArray): Int = lock.withLock {
+        var remaining = TimeUnit.SECONDS.toNanos(15)
+        while (pending.size == 0L && !ended) {
+            check(remaining > 0) { "Audio timeout" }
+            remaining = readable.awaitNanos(remaining)
+        }
+        pending.read(output)
+    }
+
+    fun end() = lock.withLock {
+        ended = true
+        readable.signal()
+    }
+
+    fun cancel() = lock.withLock {
+        pending.clear()
+        ended = true
+        readable.signal()
+    }
+}
 
 /** In-memory PCM only; bounded buffers, cancellation invalidates late callbacks. */
 class PcmPlayer {
-    private val epoch = AtomicInteger()
+    private class Playback(val failed: (String) -> Unit) {
+        val buffer = PcmBuffer()
+        var track: AudioTrack? = null
+    }
+
     private val main = Handler(Looper.getMainLooper())
-    private var queue: ArrayBlockingQueue<ByteArray>? = null
-    @Volatile private var track: AudioTrack? = null
-    private var failure: ((String) -> Unit)? = null
+    private val trackLock = Any()
+    @Volatile private var playback: Playback? = null
+
     fun start(started: () -> Unit, finished: () -> Unit, failed: (String) -> Unit) {
         stop()
-        val stamp = epoch.get()
-        val pending = ArrayBlockingQueue<ByteArray>(32)
-        queue = pending; failure = failed
+        val session = Playback(failed)
+        playback = session
         Thread {
             var output: AudioTrack? = null
             try {
@@ -34,39 +73,71 @@ class PcmPlayer {
                     .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                     .setAudioFormat(AudioFormat.Builder().setSampleRate(24000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()).setBufferSizeInBytes(maxOf(minimum, 8192)).build()
-                if (epoch.get() != stamp) return@Thread
-                track = output
+                synchronized(trackLock) {
+                    if (playback !== session) return@Thread
+                    session.track = output
+                }
+                val data = ByteArray(8192)
                 var playing = false
                 var announced = false
                 var written = 0L
-                while (epoch.get() == stamp) {
-                    val data = pending.poll(15, TimeUnit.SECONDS) ?: error("Audio timeout")
-                    if (data.isEmpty()) break
-                    if (!playing) { output.play(); playing = true }
+                while (playback === session) {
+                    val size = session.buffer.read(data)
+                    if (size < 0) break
+                    if (!playing) synchronized(trackLock) {
+                        if (playback !== session) return@Thread
+                        output.play()
+                        playing = true
+                    }
                     var offset = 0
-                    while (offset < data.size && epoch.get() == stamp) {
-                        val count = output.write(data, offset, data.size - offset, AudioTrack.WRITE_BLOCKING)
+                    while (offset < size && playback === session) {
+                        val count = output.write(data, offset, size - offset, AudioTrack.WRITE_BLOCKING)
                         check(count > 0); offset += count; written += count / 2
                     }
-                    if (!announced) { announced = true; main.post { if (epoch.get() == stamp) started() } }
+                    if (!announced) { announced = true; main.post { if (playback === session) started() } }
                 }
-                while (epoch.get() == stamp && (output.playbackHeadPosition.toLong() and 0xffffffffL) < written) Thread.sleep(20)
-                main.post { if (epoch.get() == stamp) finished() }
-            } catch (_: Exception) { main.post { if (epoch.get() == stamp) failed("声音播放不可用，请查看文字。") } }
-            finally { if (track === output) track = null; runCatching { output?.release() } }
+                while (playback === session && (output.playbackHeadPosition.toLong() and 0xffffffffL) < written) Thread.sleep(20)
+                main.post { if (playback === session) { stop(); finished() } }
+            } catch (_: Exception) {
+                main.post { if (playback === session) { stop(); session.failed("声音播放不可用，请查看文字。") } }
+            } finally {
+                synchronized(trackLock) {
+                    session.track = null
+                    runCatching { output?.release() }
+                }
+            }
         }.apply { isDaemon = true; name = "niannian-pcm" }.start()
     }
+
     fun chunk(data: ByteArray) {
         require(data.isNotEmpty() && data.size <= 8192 && data.size % 2 == 0)
-        if (queue?.offer(data) == false) { val callback = failure; stop(); callback?.invoke("声音缓冲已满，已停止播放，请重试。") }
+        append(data)
     }
-    fun offerPreview(data: ByteArray): Boolean = queue?.offer(data, 5, TimeUnit.SECONDS) == true
-    fun finish() {
-        if (queue?.offer(ByteArray(0)) == false) { val callback = failure; stop(); callback?.invoke("声音缓冲已满，已停止播放。") }
+
+    fun playPreview(data: ByteArray, finished: () -> Unit, failed: (String) -> Unit) {
+        require(data.isNotEmpty() && data.size % 2 == 0)
+        start({}, finished, failed)
+        append(data)
+        finish()
     }
-    fun stop() {
-        epoch.incrementAndGet(); queue?.clear(); queue?.offer(ByteArray(0)); queue = null; failure = null
-        runCatching { track?.pause(); track?.flush() }
+
+    private fun append(data: ByteArray) {
+        val session = playback ?: return
+        if (!session.buffer.append(data)) {
+            stop()
+            session.failed("本次音频过长，已停止播放。您可以查看文字。")
+        }
+    }
+
+    fun finish() { playback?.buffer?.end() }
+
+    fun stop() = synchronized(trackLock) {
+        val session = playback ?: return@synchronized
+        playback = null
+        session.buffer.cancel()
+        runCatching { session.track?.pause() }
+        runCatching { session.track?.flush() }
+        Unit
     }
 }
 
@@ -75,8 +146,10 @@ class VoiceRecorder(private val context: Context) {
     @Volatile private var recorder: AudioRecord? = null
     private var thread: Thread? = null
     private var result: ByteArray? = null
+    private var cancelled = false
+    @Synchronized
     fun start() {
-        check(!active)
+        check(thread?.isAlive != true)
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("请先允许麦克风权限。")
         }
@@ -88,7 +161,7 @@ class VoiceRecorder(private val context: Context) {
             input.release()
             error("录音设备无法初始化。")
         }
-        recorder = input; result = null; active = true
+        recorder = input; result = null; cancelled = false; active = true
         try {
             input.startRecording()
         } catch (error: Exception) {
@@ -104,15 +177,23 @@ class VoiceRecorder(private val context: Context) {
                     if (size <= 0) break
                     bytes.write(buffer, 0, size)
                 }
-                if (bytes.size() >= 24000 * 2 * 10) result = wav(bytes.toByteArray())
+                synchronized(this) {
+                    if (!cancelled && bytes.size() >= 24000 * 2 * 10) result = wav(bytes.toByteArray())
+                }
             } finally { active = false; runCatching { input.stop() }; input.release(); recorder = null }
         }.apply { isDaemon = true; name = "niannian-record"; start() }
     }
     fun finish(): ByteArray {
         active = false; runCatching { recorder?.stop() }; thread?.join(2000)
-        return result ?: error("请录制至少10秒清晰语音。")
+        return synchronized(this) {
+            val audio = result
+            result = null
+            if (audio == null) cancelled = true
+            audio ?: error("请录制至少10秒清晰语音。")
+        }
     }
-    fun cancel() { active = false; result = null; runCatching { recorder?.stop() } }
+    @Synchronized
+    fun cancel() { active = false; cancelled = true; result = null; runCatching { recorder?.stop() } }
     companion object {
         fun wav(pcm: ByteArray): ByteArray = ByteBuffer.allocate(44 + pcm.size).order(ByteOrder.LITTLE_ENDIAN)
             .put("RIFF".toByteArray()).putInt(36 + pcm.size).put("WAVEfmt ".toByteArray()).putInt(16)

@@ -4,6 +4,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.json.JSONObject
+import org.example.niannian.feature.family.ElderNavigationState
+import org.example.niannian.feature.family.ElderTab
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -55,12 +57,17 @@ class ConversationModelTest {
         var closed = 0
         var failEnd = false
         var ends = 0
+        var waitEnd: CompletableDeferred<Unit>? = null
         var waitStatus: CompletableDeferred<Unit>? = null
         var immediateReady = false
         var failSend = false
         override suspend fun create(family: String) = id
         override suspend fun status(id: String): String { waitStatus?.await(); return "ACTIVE" }
-        override suspend fun end(id: String) { ends++; if (failEnd) error("offline") }
+        override suspend fun end(id: String) {
+            ends++
+            waitEnd?.await()
+            if (failEnd) error("offline")
+        }
         override suspend fun connect(id: String, message: (String) -> Unit, closed: (Int) -> Unit): ConversationSocket {
             listener = message; onClose = closed
             if (immediateReady) message(frame(1))
@@ -71,12 +78,84 @@ class ConversationModelTest {
         }
     }
 
+    @Test fun leavingBusyChatDoesNotBlockAnyDestinationEvenIfEndFails() = runBlocking {
+        val gateway = Gateway().apply {
+            waitStatus = CompletableDeferred()
+            waitEnd = CompletableDeferred()
+            failEnd = true
+        }
+        val model = ConversationModel(gateway, this)
+        val navigation = ElderNavigationState(ElderTab.CHAT)
+        model.bind("family", "elder")
+        model.start()
+        yield()
+        assertTrue(model.state.value.busy)
+        assertEquals(id, model.state.value.id)
+        model.leaveChat("other-family", "elder")
+        assertFalse(model.state.value.ending)
+        navigation.select(ElderTab.MEMORY)
+        model.leaveChat("family", "elder")
+        yield()
+        assertEquals(ElderTab.MEMORY, navigation.tab)
+        assertTrue(model.state.value.ending)
+        model.leaveChat("family", "elder")
+        navigation.select(ElderTab.MINE)
+        navigation.select(ElderTab.TODAY)
+        gateway.waitEnd!!.complete(Unit)
+        model.awaitIdle()
+        assertEquals(ElderTab.TODAY, navigation.tab)
+        assertEquals(1, gateway.ends)
+        assertFalse(model.state.value.ending)
+        assertEquals("OFFLINE", model.state.value.state)
+        model.clear()
+    }
+
     @Test fun handshakeSendsOneStartAndNeverRepeatsItForSecondReady() = runBlocking {
         val gateway = Gateway(); val model = ConversationModel(gateway, this)
         model.bind("family", "elder"); model.start(); yield()
         gateway.listener(frame(1)); yield()
-        gateway.listener(frame(2)); yield()
+        assertFalse(model.state.value.startAcknowledged)
+        assertTrue(gateway.sent.single().getJSONObject("payload").has("audio_capabilities"))
+        gateway.listener(frame(2, replyTo = 1)); yield()
+        assertTrue(model.state.value.startAcknowledged)
         assertEquals(listOf("session.start"), gateway.sent.map { it.getString("type") })
+        model.clear()
+    }
+
+    @Test fun legacyServerRetriesOnlyTheHandshakeBeforeSendingUserText() = runBlocking {
+        val gateway = Gateway()
+        val model = ConversationModel(gateway, this)
+        model.bind("family", "elder")
+        model.start()
+        yield()
+        gateway.listener(frame(1))
+        yield()
+        val error = JSONObject().put("code", "WS_INVALID_PAYLOAD")
+        gateway.listener(frame(2, "error", error))
+        yield()
+        gateway.onClose(4400)
+        yield()
+        model.awaitIdle()
+        yield()
+        gateway.listener(frame(3))
+        yield()
+        assertTrue(model.state.value.legacyProtocol)
+        assertFalse(model.state.value.startAcknowledged)
+        val start = gateway.sent.last()
+        assertEquals("session.start", start.getString("type"))
+        assertEquals(setOf("client_session_id", "input_mode"), start.getJSONObject("payload").keySet())
+        gateway.listener(frame(4, replyTo = start.getLong("sequence")))
+        yield()
+        assertTrue(model.state.value.startAcknowledged)
+        model.setWeatherCity(1816670)
+        assertTrue(model.input("聊聊午饭"))
+        assertEquals(setOf("text"), gateway.sent.last().getJSONObject("payload").keySet())
+        gateway.listener(frame(5, "error", error))
+        yield()
+        gateway.onClose(4400)
+        yield()
+        assertFalse(model.state.value.busy)
+        assertEquals(listOf("session.start", "session.start", "text.input"), gateway.sent.map { it.getString("type") })
         model.clear()
     }
 

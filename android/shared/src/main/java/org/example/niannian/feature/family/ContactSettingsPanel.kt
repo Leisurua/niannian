@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.json.JSONArray
 import org.example.niannian.feature.notification.validPushSubscription
+import org.example.niannian.ui.Caption
 
 @Composable
 internal fun ContactSettingsPanel(model: CompanionModel, family: String, unavailable: Boolean) {
@@ -30,6 +31,7 @@ internal fun ContactSettingsPanel(model: CompanionModel, family: String, unavail
         onDispose { lifecycle.removeObserver(observer) }
     }
     if (foreground && !unavailable) key(family) { ContactEditor(model, family) }
+    else Caption("连接恢复并核实上次操作后，可继续管理联系方式。")
 }
 
 @Composable
@@ -71,6 +73,7 @@ private fun ContactEditor(model: CompanionModel, family: String) {
             finally { busy = false }
         }
     }
+    LaunchedEffect(family) { execute() }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("我的联系方式与紧急联系")

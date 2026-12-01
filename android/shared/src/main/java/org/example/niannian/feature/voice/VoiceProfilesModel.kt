@@ -5,9 +5,11 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.example.niannian.data.FamilyRepository
+import org.example.niannian.data.ApiFailure
 import org.json.JSONObject
 
-data class FamilyVoice(val id: String, val owner: String, val name: String, val status: String, val version: Int)
+data class FamilyVoice(val id: String, val owner: String, val creator: String, val name: String, val status: String,
+    val sampleAvailable: Boolean, val previewAvailable: Boolean, val errorCode: String)
 data class VoiceProfilesState(val family: String = "", val user: String = "", val busy: Boolean = false,
     val voices: List<FamilyVoice> = emptyList(), val selected: String? = null,
     val cloudAllowed: Boolean = false, val message: String = "", val available: Boolean? = null,
@@ -19,9 +21,13 @@ class VoiceProfilesModel(private val repository: FamilyRepository, private val s
     val state = current.asStateFlow()
     private var generation = 0
     private var task: Job? = null
+    private var playable = false
     fun bind(family: String, user: String, elder: Boolean) {
-        if (current.value.family == family && current.value.user == user) return
-        generation++; task?.cancel(); current.value = VoiceProfilesState(family = family, user = user)
+        if (current.value.family != family || current.value.user != user || playable != elder) {
+            generation++; task?.cancel()
+            playable = elder
+            current.value = VoiceProfilesState(family = family, user = user)
+        }
         if (family.isNotBlank()) refresh(elder)
     }
     private fun action(work: suspend (Int) -> Unit) {
@@ -31,6 +37,7 @@ class VoiceProfilesModel(private val repository: FamilyRepository, private val s
         task = scope.launch {
             try { work(stamp) }
             catch (e: CancellationException) { throw e }
+            catch (e: ApiFailure) { if (stamp == generation) current.value = current.value.copy(message = e.message.orEmpty()) }
             catch (_: Exception) { if (stamp == generation) current.value = current.value.copy(message = "声音操作未完成，请刷新并检查连接、授权与服务配置。") }
             finally { if (stamp == generation) current.value = current.value.copy(busy = false) }
         }
@@ -40,7 +47,9 @@ class VoiceProfilesModel(private val repository: FamilyRepository, private val s
         val result = repository.call("/v1/voice-profiles?family_id=$family&available=$elder")
         val items = result.getJSONArray("items")
         val rows = (0 until items.length()).map { items.getJSONObject(it) }.map {
-            FamilyVoice(it.getString("id"), it.getString("owner_user_id"), it.getString("display_name"), it.getString("status"), it.optInt("version", 1))
+            FamilyVoice(it.getString("id"), it.getString("owner_user_id"), it.getString("creator_user_id"),
+                it.getString("display_name"), it.getString("status"), it.optBoolean("sample_available"),
+                it.optBoolean("preview_available"), it.optString("error_code"))
         }
         val preference = if (elder) repository.call("/v1/voice-preferences?family_id=$family") else JSONObject()
         if (stamp == generation) current.value = current.value.copy(voices = rows,
@@ -49,10 +58,11 @@ class VoiceProfilesModel(private val repository: FamilyRepository, private val s
             maxActiveProfiles = result.optInt("max_active_profiles").takeIf { it > 0 })
     }
     fun refresh(elder: Boolean) = action { load(elder, it) }
-    fun upload(owner: String, name: String, audio: ByteArray) = action { stamp ->
+    fun upload(owner: String, name: String, audio: ByteArray, uploaded: () -> Unit) = action { stamp ->
         val created = repository.call("/v1/voice-profiles", "POST", JSONObject()
             .put("family_id", current.value.family).put("owner_user_id", owner).put("display_name", name))
         repository.uploadVoice(created.getString("id"), audio)
+        if (stamp == generation) uploaded()
         load(false, stamp)
     }
     fun command(row: FamilyVoice, command: String) = action { stamp ->

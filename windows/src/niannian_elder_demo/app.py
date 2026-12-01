@@ -40,7 +40,7 @@ class ElderDemoApp(DesktopLifecycle, tk.Tk):
         self.busy = False
         self.polling = False
         self._poll_after_id: str | None = None
-        self._init_lifecycle()
+        self._init_lifecycle("NianNianElderDemo")
         self._configure_styles()
         self._build_ui()
         self._load_settings()
@@ -106,11 +106,15 @@ class ElderDemoApp(DesktopLifecycle, tk.Tk):
             self.conversation_window.lift()
             return
         from niannian_desktop.conversation import ConversationPanel
+        from niannian_desktop.voices import FamilyVoices
         self.conversation_window = tk.Toplevel(self)
         self.conversation_window.title('念念 AI · 对话与声音')
         self.conversation_window.geometry('1000x720')
-        self.voice_panel = ConversationPanel(self.conversation_window, self)
-        self.voice_panel.pack(fill='both', expand=True)
+        tabs = ttk.Notebook(self.conversation_window)
+        tabs.pack(fill='both', expand=True)
+        self.voice_panel = ConversationPanel(tabs, self)
+        tabs.add(self.voice_panel, text='对话和声音选择')
+        tabs.add(FamilyVoices(tabs, self, own_only=True), text='管理我的声音')
 
     def open_insights(self):
         if getattr(self, 'insights_window', None) and self.insights_window.winfo_exists():

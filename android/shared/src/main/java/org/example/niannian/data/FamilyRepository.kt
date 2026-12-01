@@ -30,18 +30,33 @@ class FamilyRepository(
     },
     private val connectionFactory: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }
 ) {
-    val accountLoginAvailable get() = accountOrigin.isNotEmpty()
+    val developerConnectionAvailable get() = debug
+    val defaultOrigin get() = accountOrigin
+    private var activeOrigin = if (debug) store.developerOrigin() ?: accountOrigin else accountOrigin
+    val accountLoginAvailable get() = activeOrigin.isNotEmpty()
+
+    fun setDeveloperOrigin(value: String) {
+        check(debug && !hasSession()) { "请退出登录后更改调试连接。" }
+        val origin = ConnectionPolicy.origin(value, debug)
+        store.setDeveloperOrigin(origin)
+        activeOrigin = origin
+    }
     private val requestMutex = Mutex()
 
     init {
         if (accountLoginAvailable) {
             val session = store.load()
-            if (session.has("access_token") && (session.optString("origin") != accountOrigin ||
-                    !session.optBoolean("personal_account"))) {
+            if (session.has("access_token") && (session.optString("origin") != activeOrigin ||
+                    !debug && !session.optBoolean("personal_account"))) {
                 store.clear()
                 onCacheInvalidated()
             }
         }
+    }
+
+    fun isDemoSession(): Boolean {
+        val session = store.load()
+        return debug && session.has("access_token") && !session.optBoolean("personal_account")
     }
 
     fun hasSession() = store.load().has("access_token")
@@ -57,7 +72,7 @@ class FamilyRepository(
             }
         }
     }
-    fun savedOrigin() = store.load().optString("origin", accountOrigin)
+    fun savedOrigin() = store.load().optString("origin", activeOrigin)
     fun clear() = store.clear()
 
     suspend fun exportAccount(userId: String, output: () -> java.io.OutputStream) {
@@ -227,18 +242,27 @@ class FamilyRepository(
         }
     }
 
-    private suspend fun signIn(path: String, body: JSONObject) =
+    suspend fun loginDemo(elder: Boolean, deviceId: String) {
+        check(debug)
+        val credential = JSONObject().put("type", "DEMO")
+            .put("identifier", if (elder) "demo-elder" else "demo-child")
+        val device = JSONObject().put("device_id", deviceId)
+            .put("name", if (elder) "长辈手机" else "家人手机").put("app_version", "0.1.0")
+        signIn("/v1/auth/login", JSONObject().put("credential", credential).put("device", device), false)
+    }
+
+    private suspend fun signIn(path: String, body: JSONObject, personalAccount: Boolean = true) =
         requestMutex.withLock {
             withContext(Dispatchers.IO) {
                 require(accountLoginAvailable) { "当前安装包未配置念念服务。" }
-                val origin = ConnectionPolicy.origin(accountOrigin, debug)
+                val origin = ConnectionPolicy.origin(activeOrigin, debug)
                 val result = exchange(origin, path, "POST", body, null, null)
                 currentCoroutineContext().ensureActive()
                 onCacheInvalidated()
                 store.save(JSONObject().put("origin", origin).put("access_token", result.getString("access_token"))
                     .put("refresh_token", result.getString("refresh_token"))
                     .put("user_id", result.getJSONObject("user").getString("id"))
-                    .put("personal_account", true))
+                    .put("personal_account", personalAccount))
             }
         }
 

@@ -1,7 +1,9 @@
 import asyncio
 import base64
+import binascii
 from io import BytesIO
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -11,6 +13,9 @@ from urllib.parse import urlsplit
 
 import httpx
 from PIL import Image
+
+from app.integrations.avatar_preprocess import PREPARE_EXIT_CODES
+from app.platform.logging import log_event
 
 PROMPT = """将参考照片中的一位人物绘制为温暖、清晰的二维动漫人物立绘，保留可辨识的脸型、
 年龄感、发型、眼镜和服装特征。只画一个人，正面直立，眼睛自然睁开直视前方，嘴巴完全闭合，
@@ -23,6 +28,39 @@ class PipelineError(Exception):
     def __init__(self, code):
         self.code = code
         super().__init__(code)
+
+
+def image_provider_error(error, status=None):
+    code = error.get('code') if isinstance(error, dict) else None
+    code_group = code.split('.', 1)[0] if isinstance(code, str) else None
+    if code == 'InputImageSensitiveContentDetected.PrivacyInformation':
+        return 'IMAGE_REAL_PERSON_RESTRICTED'
+    if code_group in ('InputImageSensitiveContentDetected', 'InputTextSensitiveContentDetected',
+                      'OutputImageSensitiveContentDetected', 'InputImageRiskDetection', 'InputTextRiskDetection',
+                      'OutputImageRiskDetection'):
+        return 'IMAGE_CONTENT_REJECTED'
+    if status in (402, 429) or code_group in ('QuotaExceeded', 'RateLimitExceeded', 'AccountOverdueError'):
+        return 'IMAGE_SERVICE_LIMIT_REACHED'
+    if status in (401, 403, 404):
+        return 'IMAGE_SERVICE_ACCESS_DENIED'
+    if (status is not None and status >= 500) or code_group in ('InternalServiceError', 'ContentSecurityDetectionError'):
+        return 'IMAGE_SERVICE_UNAVAILABLE'
+    if status in (400, 413, 415, 422) or code_group in ('InvalidParameter', 'InvalidArgumentError', 'InvalidImageURL'):
+        return 'IMAGE_SERVICE_REQUEST_REJECTED'
+    return 'IMAGE_EDIT_FAILED'
+
+
+async def image_error_response(response):
+    body = bytearray()
+    async for chunk in response.aiter_bytes(chunk_size=4096):
+        if len(body) + len(chunk) > 16 * 1024:
+            return image_provider_error(None, response.status_code)
+        body.extend(chunk)
+    try:
+        result = json.loads(body)
+    except ValueError:
+        result = None
+    return image_provider_error(result.get('error') if isinstance(result, dict) else None, response.status_code)
 
 
 def normalize_illustration(data):
@@ -47,6 +85,8 @@ class ImageEditor:
         s = self.settings
         if not s.avatar_generation_enabled or s.app_env != 'dev':
             raise PipelineError('IMAGE_SERVICE_DISABLED')
+        logger = logging.getLogger('nianian.worker')
+        status = None
         try:
             image = f'data:{mime};base64,' + base64.b64encode(photo).decode('ascii')
             if s.avatar_image_provider == 'qwen':
@@ -59,18 +99,28 @@ class ImageEditor:
                 payload = {'model': s.avatar_image_model, 'image': image, 'prompt': PROMPT,
                     'size': '2048x2048', 'response_format': 'b64_json', 'watermark': False}
                 if s.avatar_image_model.startswith(('doubao-seedream-5-0-pro-', 'doubao-seedream-5-0-flash-')):
-                    payload['output_format'] = 'png'
+                    # The cutout stage reduces the illustration to 1024 pixels before face detection.
+                    payload.update(size='1024x1024', output_format='jpeg')
             async with httpx.AsyncClient(timeout=s.avatar_image_timeout, follow_redirects=False, transport=self.transport) as client:
                 async with client.stream('POST', s.avatar_image_base_url.rstrip('/') + path,
                     headers={'Authorization': 'Bearer ' + s.avatar_image_api_key},
                     json=payload) as response:
-                    response.raise_for_status()
+                    status = response.status_code
+                    if not response.is_success:
+                        raise PipelineError(await image_error_response(response))
                     body = bytearray()
                     async for chunk in response.aiter_bytes():
                         body.extend(chunk)
                         if len(body) > 24 * 1024 * 1024:
-                            raise ValueError()
-                result = json.loads(body)
+                            raise PipelineError('IMAGE_RESPONSE_INVALID')
+                try:
+                    result = json.loads(body)
+                except (UnicodeError, ValueError):
+                    raise PipelineError('IMAGE_RESPONSE_INVALID') from None
+                if not isinstance(result, dict):
+                    raise PipelineError('IMAGE_RESPONSE_INVALID')
+                if result.get('error'):
+                    raise PipelineError(image_provider_error(result['error'], status))
                 if s.avatar_image_provider == 'qwen':
                     url = result['output']['choices'][0]['message']['content'][0]['image']
                     target = urlsplit(url)
@@ -86,15 +136,30 @@ class ImageEditor:
                                 raise ValueError('Image too large')
                     raw = bytes(raw)
                 else:
-                    raw = base64.b64decode(result['data'][0]['b64_json'], validate=True)
-                    if len(raw) > 16 * 1024 * 1024:
-                        raise ValueError('Image too large')
+                    images = result.get('data')
+                    if not isinstance(images, list) or not images or not isinstance(images[0], dict):
+                        raise PipelineError('IMAGE_RESPONSE_INVALID')
+                    image_result = images[0]
+                    if image_result.get('error'):
+                        raise PipelineError(image_provider_error(image_result['error'], status))
+                    try:
+                        raw = base64.b64decode(image_result.get('b64_json', ''), validate=True)
+                    except (binascii.Error, ValueError, TypeError):
+                        raise PipelineError('IMAGE_RESPONSE_INVALID') from None
+                    if not raw or len(raw) > 16 * 1024 * 1024:
+                        raise PipelineError('IMAGE_RESPONSE_INVALID')
             return await asyncio.to_thread(normalize_illustration, raw)
-        except PipelineError:
+        except PipelineError as error:
+            log_event(logger, logging.WARNING, 'AVATAR_IMAGE_FAILED', provider=s.avatar_image_provider,
+                error_code=error.code, result=f'HTTP_{status}' if status else 'NO_HTTP_RESPONSE')
             raise
-        except httpx.TimeoutException:
+        except (httpx.TimeoutException, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError) as error:
+            log_event(logger, logging.WARNING, 'AVATAR_IMAGE_FAILED', provider=s.avatar_image_provider,
+                error_code='IMAGE_RESULT_UNKNOWN', result=type(error).__name__)
             raise PipelineError('IMAGE_RESULT_UNKNOWN') from None
-        except Exception:
+        except Exception as error:
+            log_event(logger, logging.WARNING, 'AVATAR_IMAGE_FAILED', provider=s.avatar_image_provider,
+                error_code='IMAGE_EDIT_FAILED', result=type(error).__name__)
             raise PipelineError('IMAGE_EDIT_FAILED') from None
 
 
@@ -153,8 +218,13 @@ class Tha3Renderer:
     async def prepare(self, illustration):
         s = self.settings
         backend = Path(__file__).resolve().parents[3]
-        return await self._run([s.avatar_tha3_python, '-m', 'app.integrations.avatar_preprocess',
-            '--cascade', s.avatar_face_cascade, '--models', s.avatar_rembg_models], illustration, backend, prefix='PREPARE')
+        try:
+            return await self._run([s.avatar_tha3_python, '-m', 'app.integrations.avatar_preprocess',
+                '--cascade', s.avatar_face_cascade, '--models', s.avatar_rembg_models], illustration, backend, prefix='PREPARE')
+        except PipelineError as error:
+            log_event(logging.getLogger('nianian.worker'), logging.WARNING, 'AVATAR_PREPARATION_FAILED',
+                error_code=error.code)
+            raise
 
     async def _run(self, args, illustration, backend, prefix='THA3'):
         try:
@@ -167,6 +237,10 @@ class Tha3Renderer:
         try:
             data, _ = await asyncio.wait_for(asyncio.shield(communication), timeout=self.settings.avatar_render_timeout)
             if process.returncode != 0:
+                if prefix == 'PREPARE':
+                    for code, exit_status in PREPARE_EXIT_CODES.items():
+                        if process.returncode == exit_status:
+                            raise PipelineError(code)
                 raise PipelineError(prefix + '_FAILED')
             if len(data) > 24 * 1024 * 1024:
                 raise PipelineError('AVATAR_PACK_INVALID')

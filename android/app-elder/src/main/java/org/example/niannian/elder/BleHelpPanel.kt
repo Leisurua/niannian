@@ -44,6 +44,15 @@ internal fun BleHelpSettings(button: BleHelpButton, canBind: Boolean) {
         return
     }
     if (state.message.isNotBlank()) Text(state.message, fontSize = 18.sp)
+    if (state.connected) {
+        val battery = state.batteryPercent
+        val label = when {
+            battery == null -> "按钮电量不可用"
+            battery <= LOW_BATTERY_PERCENT -> "按钮电量低（约 $battery%）"
+            else -> "按钮电量约 $battery%"
+        }
+        Text(label, fontSize = 18.sp)
+    }
     if (Build.VERSION.SDK_INT < 31) return
     if (state.bound) {
         DeviceButton("连接或恢复附近设备权限") {
@@ -67,6 +76,12 @@ private data class PhysicalHelp(val id: String, val sending: Boolean = true, val
 @Composable
 internal fun BleHelpHost(button: BleHelpButton, target: HelpButtonTarget?, repository: FamilyRepository) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val buttonState by button.state.collectAsState()
+    var lowBatteryDismissed by remember(target) { mutableStateOf(false) }
+    val battery = buttonState.batteryPercent
+    LaunchedEffect(battery) {
+        if (battery != null && battery > LOW_BATTERY_PERCENT + 5) lowBatteryDismissed = false
+    }
     var request by remember(target) { mutableStateOf<PhysicalHelp?>(null) }
     SideEffect { button.activate(target) }
     DisposableEffect(button, lifecycle) {
@@ -100,6 +115,12 @@ internal fun BleHelpHost(button: BleHelpButton, target: HelpButtonTarget?, repos
                 "提交结果未确认，可在网络恢复后用同一按键编号重试。$TRY_PHONE"
             else "求助未提交，请核对登录和家庭资格。$TRY_PHONE")
         }
+    }
+    if (target != null && pending == null && battery != null && battery <= LOW_BATTERY_PERCENT && !lowBatteryDismissed) {
+        AlertDialog(onDismissRequest = { lowBatteryDismissed = true },
+            title = { Text("求助按钮电量低", fontSize = 24.sp) },
+            text = { Text("按钮电量约 $battery%。请尽快充电。需要帮助时也可使用屏幕求助按钮。", fontSize = 20.sp) },
+            confirmButton = { Button(onClick = { lowBatteryDismissed = true }) { Text("知道了") } })
     }
     if (pending != null) {
         AlertDialog(onDismissRequest = { if (!pending.sending) request = null },

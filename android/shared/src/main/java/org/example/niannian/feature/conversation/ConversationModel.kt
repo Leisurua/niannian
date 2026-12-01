@@ -40,7 +40,9 @@ data class ConversationState(val family: String = "", val user: String = "", val
     val voiceName: String = "念念普通声音", val voiceProfileId: String? = null,
     val proactiveInvitationId: String = "", val proactiveInvitationText: String = "",
     val voiceAllowed: Boolean = false, val speechPending: Boolean = false, val reminderRevision: Long = 0,
-    val voiceRecovery: VoiceRecovery? = null, val canStopByVoice: Boolean = false) {
+    val voiceRecovery: VoiceRecovery? = null, val canStopByVoice: Boolean = false,
+    val ending: Boolean = false, val startAcknowledged: Boolean = false,
+    val legacyProtocol: Boolean = false) {
     val companionPhase: CompanionPhase get() = when {
         !connected -> CompanionPhase.IDLE
         recording -> CompanionPhase.LISTENING
@@ -66,6 +68,8 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
     private var clientSequence = 0L
     private var serverSequence = 0L
     private var awaitingHandshake = true
+    private var startSequence = 0L
+    private var retryLegacyHandshake = false
     private var socket: ConversationSocket? = null
     private var job: Job? = null
     private var deadline: Job? = null
@@ -111,6 +115,8 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
         socket = null
         clientSequence = 0
         serverSequence = 0
+        startSequence = 0
+        retryLegacyHandshake = false
         replyFloor = 0
         interrupted = false
         earlyFrames.clear()
@@ -126,6 +132,10 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
     }
 
     fun selectVoice(id: String?, name: String) {
+        if (current.value.legacyProtocol) {
+            current.value = current.value.copy(message = "当前服务可使用设备朗读，暂不支持会话内切换家人声线。")
+            return
+        }
         stopVoice()
         current.value = current.value.copy(voiceProfileId = id, voiceName = name)
         if (current.value.connected) voiceSelectionPending = send("voice.select", JSONObject().put("voice_profile_id", id ?: JSONObject.NULL))
@@ -156,7 +166,7 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
                     { raw -> tasks.launch { if (stamp == generation) {
                         if (socket == null && earlyFrames.size < 4) earlyFrames.add(raw) else receive(raw)
                     } } },
-                    { code -> tasks.launch { if (stamp == generation) disconnected(code) } })
+                    { code -> tasks.launch { if (stamp == generation) socketClosed(code) } })
                 if (stamp == generation) {
                     socket = connected
                     val queued = earlyFrames.toList()
@@ -172,6 +182,25 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
         }
     }
 
+    private fun socketClosed(code: Int) {
+        val retry = code == 4400 && retryLegacyHandshake
+        retryLegacyHandshake = false
+        disconnected(code)
+        if (retry) {
+            val stamp = generation
+            current.value = current.value.copy(legacyProtocol = true, voiceProfileId = null,
+                voiceName = "念念普通声音", busy = true, message = "正在连接兼容会话…")
+            job = tasks.launch {
+                // The old socket closes before the server releases its session lease.
+                delay(250)
+                if (generation == stamp) {
+                    current.value = current.value.copy(busy = false)
+                    start()
+                }
+            }
+        }
+    }
+
     private fun disconnected(code: Int) {
         handsFree = false
         clearInvitation()
@@ -184,7 +213,7 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
         val accessDenied = code in listOf(4401, 4403)
         current.value = current.value.copy(connected = false, busy = false, reply = "", messages = emptyList(),
             retryText = if (accessDenied) "" else current.value.retryText,
-            llmMode = "", voiceAllowed = false, voiceEnabled = false,
+            llmMode = "", voiceAllowed = false, voiceEnabled = false, startAcknowledged = false,
             state = if (accessDenied) "ERROR" else "OFFLINE",
             message = if (accessDenied) "无法访问此会话，请检查登录和家庭资格。"
                 else "连接已断开。本次输入不会自动重发，请重新连接。")
@@ -220,11 +249,17 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
                     if (awaitingHandshake) {
                         deadline?.cancel()
                         current.value = current.value.copy(connected = true, busy = false, state = "LISTENING",
-                            messages = emptyList(), message = "连接内的聊天记录仅临时显示；重新连接后请重新说明话题。")
+                            messages = emptyList(), message = "聊天记录只在这次聊天中显示。下次聊时，可以再告诉我您想聊的事。")
                         awaitingHandshake = false
-                        send("session.start", JSONObject().put("client_session_id", UUID.randomUUID().toString()).put("input_mode", "TEXT")
-                            .put("audio_capabilities", JSONArray().put("pcm_v1"))
-                            .put("voice_profile_id", current.value.voiceProfileId ?: JSONObject.NULL))
+                        val startPayload = JSONObject().put("client_session_id", UUID.randomUUID().toString()).put("input_mode", "TEXT")
+                        if (!current.value.legacyProtocol) {
+                            startPayload.put("audio_capabilities", JSONArray().put("pcm_v1"))
+                            current.value.voiceProfileId?.let { startPayload.put("voice_profile_id", it) }
+                        }
+                        startSequence = clientSequence + 1
+                        send("session.start", startPayload)
+                    } else if (replyTo == startSequence) {
+                        current.value = current.value.copy(startAcknowledged = true)
                     }
                 }
                 "voice.permission" -> {
@@ -265,7 +300,11 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
                     }
                     val labels = payload.optJSONArray("source_labels")?.let { values ->
                         require(values.length() <= 5)
-                        (0 until values.length()).map { values.getString(it).also { label -> require(label.length <= 60) } }
+                        (0 until values.length()).map { index ->
+                            val label = values.getString(index)
+                            require(label.length <= 60)
+                            if (label == "Mock") "预设回复" else label
+                        }
                     } ?: emptyList()
                     deadline?.cancel()
                     current.value = current.value.copy(reply = text, busy = false,
@@ -338,6 +377,11 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
                     require(payload.getString("severity") in listOf("L0", "L1", "L2", "L3", "L4"))
                 }
                 "error" -> {
+                    if (payload.optString("code") == "WS_INVALID_PAYLOAD" && !current.value.legacyProtocol &&
+                        !current.value.startAcknowledged && startSequence > 0 && clientSequence == startSequence) {
+                        retryLegacyHandshake = true
+                        return
+                    }
                     deadline?.cancel()
                     handsFree = false
                     stopVoice()
@@ -389,9 +433,11 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
             null -> Unit
         }
         stopVoice()
-        val payload = JSONObject().put("text", text).put("timezone", ZoneId.systemDefault().id)
-            .put("speech_rate", if (current.value.slowSpeech) 0.8 else 1.0)
-        weatherCityId?.let { payload.put("weather_city_id", it) }
+        val payload = JSONObject().put("text", text)
+        if (!current.value.legacyProtocol) {
+            payload.put("timezone", ZoneId.systemDefault().id).put("speech_rate", if (current.value.slowSpeech) 0.8 else 1.0)
+            weatherCityId?.let { payload.put("weather_city_id", it) }
+        }
         if (invitationId != null) payload.put("proactive_invitation_id", invitationId).put("proactive_response", invitationResponse)
         current.value = current.value.copy(retryText = if (invitationId == null) text else "")
         if (!send("text.input", payload)) return false
@@ -434,7 +480,9 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
                 current.value = current.value.copy(state = "IDLE", message = "还没有可重播的回答，请先说话或打字。")
                 return
             }
-            if (send("repeat", JSONObject().put("speech_rate", if (current.value.slowSpeech) 0.8 else 1.0))) {
+            val playback = JSONObject()
+            if (!current.value.legacyProtocol) playback.put("speech_rate", if (current.value.slowSpeech) 0.8 else 1.0)
+            if (send("repeat", playback)) {
                 replyFloor = clientSequence; interrupted = false
                 current.value = current.value.copy(busy = true, state = "THINKING", message = "正在准备重播…")
                 awaitTurn()
@@ -619,26 +667,32 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
     }
     suspend fun awaitIdle() { job?.join() }
 
+    internal fun leaveChat(family: String, user: String) {
+        val session = current.value
+        if (session.family == family && session.user == user && (session.id.isNotBlank() || session.busy)) end()
+    }
+
     fun end() {
+        if (current.value.ending) return
         val id = current.value.id
         val family = current.value.family
         val user = current.value.user
         val priorClientSequence = clientSequence
         val priorServerSequence = serverSequence
         clear()
-        current.value = ConversationState(family = family, user = user, busy = true)
+        current.value = ConversationState(family = family, user = user, busy = true, ending = true)
         val stamp = generation
         job = tasks.launch {
             try {
                 if (id.isNotEmpty()) gateway.end(id)
-                if (stamp == generation) current.value = current.value.copy(busy = false, recapId = id,
-                    message = "本次会话已结束。编号：$id。已允许生成回顾时，可在下方请求或查看本次摘要；不会展示逐字稿。")
+                if (stamp == generation) current.value = current.value.copy(busy = false, ending = false, recapId = id,
+                    message = "本次交流已结束。若已允许生成回顾，可在下方查看。")
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
                 if (stamp == generation) {
                     clientSequence = priorClientSequence
                     serverSequence = priorServerSequence
-                    current.value = current.value.copy(id = id, busy = false, state = "OFFLINE",
+                    current.value = current.value.copy(id = id, busy = false, ending = false, state = "OFFLINE",
                         message = "结束结果未确认，请重试结束；不会自动重发对话。")
                 }
             }
