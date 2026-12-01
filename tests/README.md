@@ -19,6 +19,29 @@ python scripts/verify.py integration backend/tests/integration/test_messages.py
 
 APK 隐私检查按需执行：构建两个 Demo Debug APK 后设置 `NIANNIAN_REQUIRE_APKS=1`，运行 `python -m unittest discover -s tests/security -p test_artifact_scan.py`。不要求全部变体，不在每次 Python 测试中扫描旧 APK 或整个 Git 历史。
 
+## 账户运维验收方案
+
+在隔离 PostgreSQL 测试库迁移到 `head`，Windows 子女端连接该测试 API。依照[部署说明](../docs/deployment.md#账户运维)启用个人账号，并仅将一个虚构个人账号配置为运维人员。另准备两个虚构家庭的创建者和成员，以及至少 21 个可被同一关键词搜到的虚构账号。通过测试夹具预置正常、停用及注销占位，另外准备本地待处理、备份逾期、仅第三方待核验、全部确认的注销单。真实供应商核验状态使用测试数据模拟。
+
+| 检查 | 操作 | 通过标准 |
+| --- | --- | --- |
+| 01 运维权限 | 分别使用未登录会话、普通家属、家庭创建者和指定运维账号访问。随后撤下运维资格并发起新查询。 | 只有运维身份可查询，未登录接口返回 401，普通账号与撤下资格后的查询返回 403。Windows 收到权限拒绝后隐藏入口并清除已加载数据。 |
+| 02 搜索与分页 | 用完整用户 ID 和用户名子串查找，按账号状态筛选，翻页后返回。更换筛选条件后使用旧游标调用接口。 | 匹配范围准确，静态数据翻页无重复或遗漏。旧游标返回 400。注销占位仅保留 ID 和状态，旧用户名和注册时间不可见。 |
+| 03 家庭与授权边界 | 查看一个在两个家庭有不同角色和成员状态的账号，再打开注销占位详情。尝试从运维页进行成员变更或代替长辈授权。 | 有效资料准确显示每条关系。注销账户的家庭列表为空。成员变更使用既有家庭成员页面，个人数据授权由本人完成。 |
+| 04 注销队列与进度 | 分别查看全部未完成、服务端待处理、备份待核验、第三方待核验。从队列双击打开进度。依次核对服务端清理完成、备份确认和最后一个第三方副本确认后的状态。 | 备份逾期记录优先，逾期标记和截止时间可见。三个阶段独立显示，全部确认后才显示「已完成」，刷新后该单退出队列。 |
+| 05 审计筛选与跳转 | 让运维人员成功查看账号及注销单，再让普通个人账号尝试相同查询。从两种详情跳到审计，并组合操作者 ID、日期和结果筛选。 | 账号视图能找到账号及关联注销单记录，注销单视图只查该单。操作人、目标、时间和结果正确。结束日期包含当天，筛选在翻页时保持。 |
+| 06 会话与敏感信息 | 在详情打开时退出登录，再以普通账号登录。检查接口响应、`Cache-Control` 和测试产生的审计字段。 | 界面完成清理，普通账号看不到上次会话数据。查询响应带 `no-store`。审计不包含密码、令牌、回执凭证、个人正文或供应商资源编号。 |
+
+从仓库根目录运行自动化回归。
+
+```powershell
+python scripts/verify.py lint
+python scripts/verify.py windows
+python scripts/verify.py integration backend/tests/integration/test_account_review.py backend/tests/integration/test_account_lifecycle.py backend/tests/integration/test_family_pairing.py
+```
+
+交付验收时记录提交号、测试环境、用例编号、结果及异常的请求 ID。完整回归使用 `python scripts/verify.py integration`，真实 MinIO 和 BGE 场景按上文配置。Windows 界面联调使用虚构资料，证据可保存脱敏截图或 API 状态码，复现时使用新建测试账号。
+
 ## 电脑端审计与家庭成员管理验证（2026-12-01）
 
 - 使用隔离 PostgreSQL 测试库、真实 MinIO 和本地 BGE 模型运行后端集成回归，覆盖家庭隔离、成员管理、私有照片、记忆撤权、提醒、家属通知和账户数据清理。Python、Windows 和隐私检查 584 项、后端集成 247 项、Android 共享模块 179 项通过。双端调试 APK 构建、lint、签名校验和 Windows wheel 安装检查通过。

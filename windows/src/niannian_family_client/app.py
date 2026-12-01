@@ -11,6 +11,7 @@ from niannian_desktop.account import open_account
 from niannian_desktop.insights import InsightsPanel
 
 from .members import MembersPanel, ROLES
+from .review import AccountReview
 from .api import ApiError, ClientError, NetworkError, NianNianClient
 
 BG = "#F5F3EE"
@@ -85,6 +86,7 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
         ttk.Button(self.connect_tab, text="本人数据管理 / 删除回执", command=lambda: open_account(self)).pack(fill="x")
         self.members_panel = MembersPanel(self.tabs, self)
         self.tabs.insert(self.message_tab, self.members_panel, text=" 家庭成员 ")
+        self.account_review = AccountReview(self.tabs, self)
         self._build_family_tab()
         self._build_message_tab()
         self.insights = InsightsPanel(self.tabs, self)
@@ -234,6 +236,8 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
                     if isinstance(value, ApiError) and value.status in (403, 404):
                         self.members_panel.reset()
                         self._clear_message_view()
+                    if isinstance(value, ApiError) and value.code == "ACCOUNT_REVIEW_DENIED":
+                        self.account_review.set_available(False)
                     self._show_error(value)
                 if self.client and not self.client.access_token:
                     self._stop_polling()
@@ -246,6 +250,7 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
             self.message_tree.delete(item)
 
     def _reset_session_view(self):
+        self.account_review.set_available(False)
         self.members_panel.reset()
         self.password_var.set("")
         self.families = []
@@ -318,6 +323,7 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
             self.client, payload = result
             user = payload["user"]
             self.identity_label.configure(text=f"已登录：{user['display_name']}  ·  {user['id']}")
+            self.account_review.set_available(payload.get("account_review_available") is True)
             self._save_settings()
             self.refresh_families()
 

@@ -17,7 +17,9 @@ async def transaction(request: Request):
             actor = getattr(request.state, "actor_id", None)
             if actor:
                 try:
-                    await record(db, actor, "REQUEST_DENIED", "AUTHORIZATION",
+                    action, target_type, target_id = getattr(request.state, "audit_target",
+                        ("REQUEST_DENIED", "AUTHORIZATION", None))
+                    await record(db, actor, action, target_type, target_id,
                                  request_id=request.state.request_id, result="DENIED",
                                  metadata={"error_code": error.code})
                     await db.commit()

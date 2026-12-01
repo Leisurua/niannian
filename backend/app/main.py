@@ -33,6 +33,8 @@ app.state.domain_models = DOMAIN_MODELS
 app.include_router(auth_router)
 from app.modules.account.api import router as account_router
 app.include_router(account_router)
+from app.modules.account.review_api import router as account_review_router
+app.include_router(account_review_router)
 from app.modules.avatar.api import router as avatar_router
 app.include_router(avatar_router)
 from app.modules.voice.api import router as voice_router

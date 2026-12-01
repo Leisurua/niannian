@@ -296,6 +296,129 @@ paths:
           description: Unauthorized or no longer available
         '409':
           description: Not READY/ACTIVE
+  /admin/accounts/search:
+    post:
+      tags: [Account review]
+      operationId: reviewAccountList
+      description: Read-only directory for allowlisted password accounts. The search body accepts an ID or username substring. Erased accounts expose their placeholder ID and status.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                search: {type: string, maxLength: 120}
+                status: {type: [string, "null"], enum: [ACTIVE, SUSPENDED, DELETED, null]}
+                limit: {type: integer, minimum: 1, maximum: 100, default: 20}
+                cursor: {type: [string, "null"], maxLength: 512}
+      responses:
+        '200':
+          description: No-store page of account placeholders or id, username, status and registration time
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/AccountReviewUser'}}
+                  page: {$ref: '#/components/schemas/PageInfo'}
+        '400': {description: Invalid cursor or changed search criteria}
+        '403': {description: Account review permission required}
+  /admin/accounts/{user_id}:
+    parameters:
+      - {name: user_id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [Account review]
+      operationId: reviewAccountDetail
+      description: Audited account detail. Deleted accounts have an empty memberships list.
+      responses:
+        '200':
+          description: No-store account plus memberships
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account, memberships]
+                properties:
+                  account: {$ref: '#/components/schemas/AccountReviewUser'}
+                  memberships:
+                    type: array
+                    items:
+                      type: object
+                      required: [family_id, family_name, role, status]
+                      properties:
+                        family_id: {type: string, format: uuid}
+                        family_name: {type: string}
+                        role: {type: string}
+                        status: {type: string}
+        '403': {description: Account review permission required}
+        '404': {description: Account absent}
+  /admin/accounts/{user_id}/deletion:
+    parameters:
+      - {name: user_id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [Account review]
+      operationId: reviewAccountDeletion
+      description: Audited read-only status from verified account deletion records. The deletion field is null when no request exists. Third-party entries contain category and verification counts.
+      responses:
+        '200': {description: 'No-store deletion: id, status, local_status, requested_at, local_erased_at, backup, and categorized providers'}
+        '403': {description: Account review permission required}
+        '404': {description: Account absent}
+  /admin/account-deletion-queue:
+    get:
+      tags: [Account review]
+      operationId: listAccountDeletionQueue
+      description: Read-only queue for incomplete deletion requests. Unverified backup deadlines sort earliest first. Rows with verified backups follow.
+      parameters:
+      - {name: stage, in: query, schema: {type: string, enum: [LOCAL, BACKUP, PROVIDERS]}}
+      - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+      responses:
+        '200':
+          description: No-store page of pending requests
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, user_id, requested_at, local_status, backup_due_at, backup_pending, backup_overdue, providers_pending]
+                      properties:
+                        id: {type: string, format: uuid}
+                        user_id: {type: string, format: uuid}
+                        requested_at: {type: string, format: date-time}
+                        local_status: {type: string, enum: [PENDING, RETRY, ERASED]}
+                        backup_due_at: {type: string, format: date-time}
+                        backup_pending: {type: boolean}
+                        backup_overdue: {type: boolean}
+                        providers_pending: {type: boolean}
+                  page: {$ref: '#/components/schemas/PageInfo'}
+        '400': {description: Invalid cursor or changed stage}
+        '403': {description: Account review permission required}
+  /admin/account-review-audit:
+    get:
+      tags: [Account review]
+      operationId: listAccountReviewAudit
+      description: Filters are combined. A user ID includes audit events for the user and for that user's deletion request. Time bounds are inclusive at the start and exclusive at the end. Pagination retains the same filters.
+      parameters:
+      - {name: actor_id, in: query, schema: {type: string, format: uuid}}
+      - {name: user_id, in: query, schema: {type: string, format: uuid}}
+      - {name: deletion_id, in: query, schema: {type: string, format: uuid}}
+      - {name: result, in: query, schema: {type: string, enum: [SUCCEEDED, DENIED, FAILED]}}
+      - {name: since, in: query, schema: {type: string, format: date-time}}
+      - {name: until, in: query, schema: {type: string, format: date-time}}
+      - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+      responses:
+        '200': {description: 'No-store page of events: actor_id, action, target_type, target_id, created_at, and result'}
+        '400': {description: Invalid cursor}
+        '403': {description: Account review permission required}
   /me/export:
     get:
       tags: [Account]
@@ -3952,6 +4075,14 @@ components:
         refresh_token:
           type: string
           writeOnly: true
+    AccountReviewUser:
+      type: object
+      required: [id, username, status, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        username: {type: [string, "null"]}
+        status: {type: string, enum: [ACTIVE, SUSPENDED, DELETED]}
+        created_at: {type: [string, "null"], format: date-time}
     AuthResponse:
       allOf:
       - $ref: '#/components/schemas/TokenPair'
@@ -3969,6 +4100,9 @@ components:
               $ref: '#/components/schemas/FamilySummary'
           device_session:
             $ref: '#/components/schemas/DeviceSessionResponse'
+          account_review_available:
+            type: boolean
+            description: Account review capability for this sign-in. The server rechecks permission on every review request.
     FamilyCreate:
       type: object
       required:

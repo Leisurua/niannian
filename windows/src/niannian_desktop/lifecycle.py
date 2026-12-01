@@ -32,6 +32,9 @@ class DesktopLifecycle:
         panel = getattr(self, 'voice_panel', None)
         if panel is not None:
             panel.reset()
+        review = getattr(self, 'account_review', None)
+        if review is not None:
+            review.set_available(False)
         self._clear_message_view()
         self._continue_exit()
 

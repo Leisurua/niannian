@@ -5,6 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -54,6 +55,7 @@ class Settings(BaseSettings):
     s3_secret_key: str | None = Field(default=None, repr=False)
     auth_signing_key: SecretStr = Field(default=SecretStr(""), repr=False)
     auth_mode: Literal["demo", "password"] = "demo"
+    account_review_operator_ids: frozenset[UUID] = frozenset()
     auth_access_seconds: int = Field(default=900, ge=60, le=3600)
     auth_refresh_seconds: int = Field(default=604800, ge=900, le=2592000)
     auth_login_limit: int = Field(default=10, ge=1, le=1000)
@@ -146,6 +148,9 @@ class Settings(BaseSettings):
                     or url.query or url.fragment):
                 raise ValueError("LLM_BASE_URL must be an HTTPS API base without credentials or query")
         return self
+
+    def can_review_accounts(self, user_id: UUID) -> bool:
+        return self.auth_mode == "password" and user_id in self.account_review_operator_ids
 
     @property
     def provider_label(self) -> str:

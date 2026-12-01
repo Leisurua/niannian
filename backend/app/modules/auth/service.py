@@ -103,6 +103,7 @@ async def login_response(db, user, device, settings, request_id, action) -> dict
                            "device_id_hash": digest(device.device_id)})
     from app.modules.family.service import summaries
     return {**pair, "user": user_view(user), "families": await summaries(db, user.id),
+            "account_review_available": settings.can_review_accounts(user.id),
             "device_session": {"id": str(session.id), "device_name": device.name,
                                "created_at": session.issued_at.isoformat()}}
 

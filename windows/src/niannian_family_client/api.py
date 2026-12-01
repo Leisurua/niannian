@@ -3,7 +3,7 @@ from __future__ import annotations
 import platform
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from uuid import uuid4
 
 from niannian_desktop.api import APP_VERSION, ApiClient
@@ -16,6 +16,26 @@ from niannian_desktop.api import normalize_base_url as normalize_base_url
 class NianNianClient(ApiClient):
     def me(self) -> dict[str, Any]:
         return self._request("GET", "/v1/me")
+
+    def review_accounts(self, search: str, status: str | None, cursor: str | None) -> dict:
+        return self._request("POST", "/v1/admin/accounts/search",
+                             body={"search": search, "status": status, "cursor": cursor})
+
+    def review_account(self, user_id: str, *, deletion: bool = False) -> dict:
+        path = f"/v1/admin/accounts/{quote(user_id, safe='')}"
+        return self._request("GET", path + ("/deletion" if deletion else ""))
+
+    def review_deletion_queue(self, stage: str | None, cursor: str | None) -> dict:
+        params = {key: value for key, value in {"stage": stage, "cursor": cursor}.items() if value}
+        query = "?" + urlencode(params) if params else ""
+        return self._request("GET", "/v1/admin/account-deletion-queue" + query)
+
+    def review_audit(self, cursor: str | None, filters: dict | None = None) -> dict:
+        params = dict(filters or {})
+        if cursor:
+            params["cursor"] = cursor
+        query = "?" + urlencode(params) if params else ""
+        return self._request("GET", "/v1/admin/account-review-audit" + query)
 
     def create_family(self, name: str) -> dict[str, Any]:
         return self._request(
