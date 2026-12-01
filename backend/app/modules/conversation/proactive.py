@@ -49,6 +49,10 @@ class ConfirmInput(Input):
     version: int = Field(gt=0, strict=True)
 
 
+class PauseInput(Input):
+    paused: bool = Field(default=True, strict=True)
+
+
 def lock_id(conversation_id):
     return int.from_bytes(hashlib.sha256(conversation_id.bytes).digest()[:8], 'big', signed=True)
 
@@ -120,8 +124,12 @@ async def command(db, actor, fid, owner, kind, body, key, settings, request_id):
         check_version(row, body['version'])
         await authorize(db, SimpleNamespace(user_id=row.proposed_by_user_id), fid, owner, 'REMINDER_WRITE', allow_self=False)
         row.confirmed_by_user_id, row.confirmed_version = owner, row.version
-    else:
+    elif kind == 'pause':
         row.paused_on = utcnow().astimezone(ZoneInfo(row.timezone)).date()
+    elif kind == 'resume':
+        row.paused_on = None
+    else:
+        raise ValueError('Unknown proactive command')
     row.updated_at = utcnow()
     await audit.record(db, actor.user_id, 'PROACTIVE_' + kind.upper(), 'USER', owner, fid, request_id, metadata=idem.metadata)
     return view(row, fid, owner)

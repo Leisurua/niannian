@@ -152,6 +152,23 @@ fun FamilyVoicesPanel(model: VoiceProfilesModel, family: String, user: String, m
 }
 
 @Composable
+internal fun SyncConversationVoice(model: VoiceProfilesModel, conversation: ConversationModel, family: String, user: String) {
+    val state by model.state.collectAsState()
+    val chat by conversation.state.collectAsState()
+    val matching = chat.family == family && chat.user == user && !chat.legacyProtocol
+    LaunchedEffect(family, user) { model.bind(family, user, true) }
+    LaunchedEffect(family, user, state, matching) {
+        val voices = model.state.value
+        if (matching && voices.family == family && voices.user == user && voices.available != null && !voices.busy) {
+            val chosen = voices.voices.firstOrNull { voices.cloudAllowed && it.id == voices.selected }
+            if (conversation.state.value.voiceProfileId != chosen?.id) {
+                conversation.selectVoice(chosen?.id, chosen?.name ?: "念念普通声音")
+            }
+        }
+    }
+}
+
+@Composable
 fun VoicePicker(model: VoiceProfilesModel, conversation: ConversationModel, family: String, user: String) {
     val lifecycle = LocalLifecycleOwner.current
     val state by model.state.collectAsState()
@@ -162,13 +179,6 @@ fun VoicePicker(model: VoiceProfilesModel, conversation: ConversationModel, fami
     var previewJob by remember { mutableStateOf<Job?>(null) }
     var message by remember { mutableStateOf("") }
     var expanded by remember { mutableStateOf(false) }
-    LaunchedEffect(family, user) { model.bind(family, user, true) }
-    LaunchedEffect(state.selected, state.voices, state.busy) {
-        if (state.family == family && state.user == user && state.available != null && !state.busy) {
-            val chosen = state.voices.firstOrNull { state.cloudAllowed && it.id == state.selected }
-            if (chat.voiceProfileId != chosen?.id) conversation.selectVoice(chosen?.id, chosen?.name ?: "念念普通声音")
-        }
-    }
     DisposableEffect(lifecycle, family, user) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) {
             previewJob?.cancel(); player.stop(); approval = null

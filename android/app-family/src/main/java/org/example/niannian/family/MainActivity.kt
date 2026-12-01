@@ -8,6 +8,9 @@ import org.example.niannian.feature.reminder.*
 import org.example.niannian.feature.message.MessageModel
 import org.example.niannian.feature.memory.MemoryModel
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -42,6 +45,11 @@ class MainActivity : ComponentActivity() {
         AppExecutionBoundary().run {
             super.onCreate(savedInstanceState)
             acceptNotification(intent)
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            )
+            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
             TelemetryLogger().info("APP_STARTED", mapOf("provider" to BuildConfig.PROVIDER_MODE))
             val preferences = getSharedPreferences("device-config", MODE_PRIVATE)
             val deviceId = preferences.getString("device-id", null) ?: UUID.randomUUID().toString().also {

@@ -1,983 +1,348 @@
 package org.example.niannian.feature.family
 
-import org.example.niannian.feature.conversation.PersimmonCompanionOrb
-
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import java.time.LocalDate
+import org.example.niannian.feature.conversation.*
+import org.example.niannian.feature.memory.MemoryPage
+import org.example.niannian.feature.memory.MemoryEditor
+import org.example.niannian.feature.notification.NotificationPanel
+import org.example.niannian.feature.reminder.ReminderManagementPage
+import org.example.niannian.feature.reminder.ReminderCreationSheet
+import org.example.niannian.ui.*
 import java.time.LocalTime
 
-private val FPaper = Color(0xFFF6F1EA)
-private val FPaperDeep = Color(0xFFEFE7DC)
-private val FPaperCard = Color(0xFFFFFDF9)
-private val FInk = Color(0xFF2A2420)
-private val FInkSoft = Color(0xFF5C524A)
-private val FInkMute = Color(0xFF857A70)
-private val FLine = Color(0xFFE6DDD1)
+private val familyTabs = listOf("守护", "提醒", "记忆消息", "家庭")
+private val familyIcons = listOf(NianNianIcons.Home, NianNianIcons.Bell, NianNianIcons.HeartOutline, NianNianIcons.User)
 
-private val FPersimmon50 = Color(0xFFFBEDE5)
-private val FPersimmon100 = Color(0xFFF6D9C8)
-private val FPersimmon500 = Color(0xFFC8643B)
-private val FPersimmon600 = Color(0xFFB0532D)
-private val FPersimmon700 = Color(0xFF8F4224)
-
-private val FSage50 = Color(0xFFEEF1EA)
-private val FSage100 = Color(0xFFDCE3D4)
-private val FSage700 = Color(0xFF4C5A42)
-private val FHeroBg = Color(0xFFF9E3D3)
-private val FHeroGlow = Color(0xFFFCD2B4)
-
-private enum class FamilyNavTab { CARE, POST, MEMORIES, SETTINGS }
-
-internal data class FamilyReminderRow(
-    val id: String,
-    val time: String,
-    val title: String,
-    val detail: String,
-    val done: Boolean,
-    val isNext: Boolean = false,
-    val isMedication: Boolean = false
-)
-
-private data class FamilyMemoryCandidateRow(
-    val id: String,
-    val title: String,
-    val content: String,
-    val source: String,
-    val confirmed: Boolean
-)
+internal data class FamilyReminderRow(val id: String, val time: String, val title: String, val detail: String, val done: Boolean)
 
 @Composable
-internal fun FamilyDesignHome(
-    state: CompanionState,
-    model: CompanionModel,
-    models: HomeModels,
-    onOpenFamilySettings: () -> Unit
-) {
-    val scrollState = rememberScrollState()
-    val scope = rememberCoroutineScope()
+internal fun FamilyDesignHome(state: CompanionState, model: CompanionModel, models: HomeModels,
+    version: String, accountData: () -> Unit) {
     val family = homeFamily(state)
+    val online = !state.offline && state.error.isBlank()
+    val linked = online && family.isNotBlank()
+    val authorization = state.permissions.toString() + state.members.toString()
     val subjects = homeSubjects(state, false)
-    var selectedSubject by remember(state.userId, family) { mutableStateOf("") }
-    val subject = subjects.firstOrNull { it.first == selectedSubject } ?: subjects.firstOrNull()
-    val subjectName = subject?.second ?: "尚未选择长辈"
-    val subjectId = subject?.first.orEmpty()
-    var feature by remember(state.userId, family) { mutableStateOf<HomeFeature?>(null) }
-    val remindersState by models.reminders.state.collectAsState()
-    val memoriesState by models.memories.state.collectAsState()
-    val toolsState by models.tools.state.collectAsState()
-    BindHomeModels(state, model, models, subjectId, feature)
-
-    var activeTab by remember { mutableStateOf(FamilyNavTab.CARE) }
-    var toast by remember { mutableStateOf<String?>(null) }
-
-
-    var addReminderSheetOpen by remember { mutableStateOf(false) }
-    var newRemTime by remember { mutableStateOf("17:30") }
-    var newRemTitle by remember { mutableStateOf("") }
-
-    var familySettingSheetOpen by remember { mutableStateOf(false) }
-
-    val momReminders = homeFamilyReminderRows(state, remindersState, subjectId)
-    val backendMemories = homeMemoryItems(state, memoriesState).filter { it.subject == subjectId }
-    val memoryCandidates = backendMemories.map { item ->
-        val confirmed = item.status == "CONFIRMED"
-        FamilyMemoryCandidateRow(item.id, item.title, item.content,
-            if (confirmed) "已人工核对 · 存入家庭记忆库" else "待人工核对 · 不作为事实引用", confirmed)
+    var selected by rememberSaveable(family, state.userId) { mutableStateOf("") }
+    val subject = subjects.find { it.first == selected } ?: subjects.firstOrNull()
+    val owner = subject?.first.orEmpty()
+    val canWrite = state.canChange(linked)
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var segment by rememberSaveable(family, owner) { mutableIntStateOf(0) }
+    var sheet by remember(family, state.userId, owner, linked) { mutableStateOf("") }
+    var feature by remember(family, state.userId, owner, linked) { mutableStateOf<HomeFeature?>(null) }
+    val reminders by models.reminders.state.collectAsState()
+    val memory by models.memories.state.collectAsState()
+    val tools by models.tools.state.collectAsState()
+    val notices = models.notifications?.state?.collectAsState()?.value
+    val unread = notices?.takeIf { linked && it.family == family && it.owner == owner && it.user == state.userId }
+        ?.items?.count { it.id.isNotBlank() && it.status in setOf("SENT", "DELIVERED") } ?: 0
+    BindHomeModels(state, model, models, owner, feature)
+    val preferences = tools.takeIf { linked && owner.isNotBlank() && it.family == family && it.owner == owner }
+    LaunchedEffect(preferences?.family, preferences?.owner) {
+        if (preferences != null) models.tools.refreshPreferences()
     }
-
-    LaunchedEffect(toast) {
-        if (toast != null) {
-            delay(2600)
-            toast = null
+    androidx.activity.compose.BackHandler(enabled = tab != 0) { tab = 0 }
+    val names = listOf("守护", "提醒", "记忆与消息", "家庭与定制")
+    val elderName = subject?.second?.ifBlank { "长辈" } ?: "长辈"
+    val summaryAllowed = state.permissions.any {
+        it.scope == "CONVERSATION_SUMMARY" && it.subject == owner && homeConsentGranted(it)
+    }
+    LaunchedEffect(summaryAllowed) {
+        if (!summaryAllowed && sheet in setOf("reason", "summary")) {
+            models.tools.dismissSummary()
+            sheet = ""
         }
     }
-
-    val childName = state.userName.ifBlank { "家人" }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(FPaper)
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(scrollState)
-                    .padding(bottom = 32.dp)
-            ) {
-                // 1. Header
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp)
-                        .padding(top = 14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(FSage700),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "念",
-                                    fontFamily = FontFamily.Serif,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = Color.White
-                                )
+    Scaffold(containerColor = Paper, bottomBar = {
+        HomeNavigation(familyTabs, familyIcons, tab, mapOf(2 to unread)) { next ->
+            tab = next
+        }
+    }) { insets ->
+        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
+            key(tab, family, state.userId, owner) {
+                HomePage(Modifier.fillMaxSize()) {
+                    if (!online) {
+                        PageTitle(names[tab])
+                        NianNianEmptyState("当前网络已断开", "为保护长辈隐私，连接恢复后再显示提醒、记忆、留言和摘要。", orb = true)
+                        if (!state.pendingWrite) NianNianSageButton("重新连接", enabled = !state.busy, onClick = model::reload)
+                        AccountMessages(state, model)
+                        if (tab == 3) FamilyAccountActions(state, model, version, accountData)
+                    } else if (!linked) {
+                        PageTitle(names[tab])
+                        NianNianEmptyState("还没有连接家庭", "创建家庭后可生成邀请码，由长辈本人核对加入。", orb = true)
+                        FamilyMembership(state, model, true)
+                        AccountMessages(state, model)
+                        if (tab == 3) FamilyAccountActions(state, model, version, accountData)
+                    } else {
+                        if (tab == 0) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(Modifier.size(30.dp), CircleShape, color = Sage700, contentColor = Color.White) {
+                                Box(contentAlignment = Alignment.Center) { Text("念", style = MaterialTheme.typography.titleLarge) }
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "念念",
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp,
-                                letterSpacing = 2.sp,
-                                color = FInk
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(shape = CircleShape, color = FSage50) {
-                                Text(
-                                    text = "子女端",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = FSage700,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                                )
-                            }
+                            Text("念念", style = MaterialTheme.typography.titleLarge)
+                            StatusTag("家人")
+                            Spacer(Modifier.weight(1f))
+                            state.selected?.name?.let { StatusTag(it) }
                         }
-
-                        Surface(
-                            shape = CircleShape,
-                            color = if (state.loggedIn) FSage100 else FPaperDeep,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { familySettingSheetOpen = true }
-                        ) {
-                            Text(
-                                text = if (state.loggedIn) "● ${state.selected?.name ?: "家庭"} · " + when {
-                                    state.offline -> "离线"
-                                    state.error.isNotBlank() -> "待确认"
-                                    state.busy -> "核对中"
-                                    family.isBlank() -> "待加入"
-                                    else -> "已联机"
-                                } else "尚未登录 · 连接家庭",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (state.loggedIn) FSage700 else FInk,
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(18.dp))
-                    HomeWeatherCard("${state.userId}:$family:$subjectId")
-                    if (state.loggedIn) models.notificationSettings()
-                    if (subjects.size > 1) {
-                        subjects.forEach { (id, name) ->
-                            TextButton(onClick = { selectedSubject = id }) {
-                                Text(if (id == subjectId) "✓ $name" else name)
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "您好，$childName",
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 30.sp,
-                        color = FInk
-                    )
-                    Text(
-                        text = "家人的近况，以实际留言和提醒反馈为准。",
-                        fontSize = 15.sp,
-                        color = FInkSoft
-                    )
-                    OutlinedButton(
-                        onClick = { feature = HomeFeature.VOICES },
-                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
-                    ) {
-                        Text("家人声音 · 音色克隆", color = FInk)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                // 2. Mother Peace-of-Mind Hero Card
-                Surface(
-                    shape = RoundedCornerShape(32.dp),
-                    color = FHeroBg,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                ) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Canvas(modifier = Modifier.matchParentSize()) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(FHeroGlow.copy(alpha = 0.85f), Color.Transparent),
-                                    center = Offset(size.width * 0.88f, size.height * 0.14f),
-                                    radius = size.width * 0.55f
-                                ),
-                                radius = size.width * 0.55f,
-                                center = Offset(size.width * 0.88f, size.height * 0.14f)
-                            )
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(20.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Surface(shape = CircleShape, color = FSage700) {
-                                        Text(
-                                            text = homeConnectionLabel(state),
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color.White,
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Text(
-                                        text = subjectName,
-                                        fontFamily = FontFamily.Serif,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 25.sp,
-                                        color = FInk
-                                    )
-                                    Text(
-                                        text = "小念是 AI 助手 · 家人通知需单独查看",
-                                        fontSize = 14.sp,
-                                        color = FInkSoft
-                                    )
-                                }
-
-                                Box(modifier = Modifier.offset(x = 6.dp, y = (-6).dp)) {
-                                    PersimmonCompanionOrb(size = 94.dp)
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            // 3-Column Metrics
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                listOf(
-                                    Triple("今日提醒", "${momReminders.count { it.done }} / ${momReminders.size}",
-                                        if (state.offline || remindersState.offline) "离线隐藏" else "反馈为准"),
-                                    Triple("家庭记忆", "${backendMemories.count { it.status == "CONFIRMED" }} 条", "已人工确认"),
-                                    Triple("下次提醒", momReminders.firstOrNull { it.isNext }?.time ?: "--:--",
-                                        momReminders.firstOrNull { it.isNext }?.title?.take(5) ?: "暂无提醒")
-                                ).forEach { (label, main, sub) ->
-                                    Surface(
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = FPaperCard.copy(alpha = 0.88f),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp)) {
-                                            Text(text = label, fontSize = 12.sp, color = FInkMute)
-                                            Text(
-                                                text = main,
-                                                fontFamily = FontFamily.Serif,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 18.sp,
-                                                color = FInk
-                                            )
-                                            Text(text = sub, fontSize = 12.sp, color = FSage700, fontWeight = FontWeight.Medium)
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            // Desensitized AI Recap
-                            Surface(
-                                shape = RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 20.dp),
-                                color = FPaperCard.copy(alpha = 0.94f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "✦ 交流回顾（脱敏·无逐字稿）",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = FPersimmon700,
-                                            maxLines = 1
-                                        )
-                                        Text(
-                                            text = "按本人授权读取",
-                                            fontSize = 11.5.sp,
-                                            color = FInkMute,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = if (!state.offline && state.error.isBlank() && family.isNotBlank() &&
-                                            toolsState.family == family && toolsState.owner == subjectId && toolsState.summary.isNotBlank())
-                                            toolsState.summary else "尚未读取获准的会话摘要。打开交流回顾后，可按会话查看；暂无数据不代表没有异常。",
-                                        fontFamily = FontFamily.Serif,
-                                        fontSize = 16.5.sp,
-                                        lineHeight = 25.sp,
-                                        color = FInk
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            // Dual CTA Buttons
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Button(
-                                    onClick = { feature = HomeFeature.MESSAGES },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = FPersimmon600,
-                                        contentColor = Color.White
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .weight(1.18f)
-                                        .height(56.dp)
-                                ) {
-                                    Text(text = "发文字留言", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                                }
-
-                                Button(
-                                    onClick = {},
-                                    enabled = false,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = FInk,
-                                        contentColor = FPaper
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(56.dp)
-                                ) {
-                                    Icon(imageVector = NianNianIcons.Video, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(text = "视频未接入", fontSize = 15.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                        if (subjects.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            subjects.forEach { (id, name) ->
+                                val active = id == owner
+                                SoftButton(name.ifBlank { "长辈" }, color = if (active) Sage100 else PaperCard,
+                                    ink = if (active) Sage700 else InkSoft, outline = if (active) Sage500 else LineColor) {
+                                    if (!active) selected = id
                                 }
                             }
                         }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(30.dp))
-
-                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("视频通话尚未接入，当前可发送文字留言。", color = FInkMute, fontSize = 14.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { feature = HomeFeature.CONVERSATION }) { Text("交流回顾") }
-                        TextButton(onClick = { feature = HomeFeature.REPORTS }) { Text("统计周报") }
-                        TextButton(onClick = { feature = HomeFeature.NOTIFICATIONS }) { Text("家人通知") }
-                    }
-                    HomeMessagesSection(state, models.messages,
-                        onOpen = { feature = HomeFeature.MESSAGES },
-                        onPhotos = { feature = HomeFeature.MEMORIES })
-                }
-
-                Spacer(modifier = Modifier.height(30.dp))
-
-                // 4. Shared Reminders for Mom
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "长辈的今日提醒",
-                            fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 22.sp,
-                            color = FInk
-                        )
-                        Text(
-                            text = "远程协同备忘 · 反馈实时同步",
-                            fontSize = 14.sp,
-                            color = FInkSoft
-                        )
-                    }
-
-                    Surface(
-                        shape = CircleShape,
-                        color = FPersimmon50,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { addReminderSheetOpen = true }
-                    ) {
-                        Text(
-                            text = "+ 添个提醒",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = FPersimmon700,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    momReminders.forEach { r ->
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = if (r.isNext) FPaperCard else FPaperCard.copy(alpha = 0.72f),
-                            shadowElevation = if (r.isNext) 2.dp else 0.dp,
-                            border = if (r.isNext) BorderStroke(1.dp, FPersimmon100) else null,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(
-                                            when {
-                                                r.done -> FSage50
-                                                r.isNext -> FPersimmon50
-                                                else -> FPaperDeep
+                        when (tab) {
+                            0 -> {
+                                PageTitle(timeGreeting(LocalTime.now().hour) +
+                                    state.userName.takeIf { it.isNotBlank() }?.let { "，$it" }.orEmpty(),
+                                    "以下是长辈已授权同步的今日守护信息。")
+                                AccountMessages(state, model)
+                                if (owner.isBlank()) {
+                                    NianNianEmptyState("等待长辈加入", "在「家庭」生成邀请码，或核对查看长辈的权限。", orb = true)
+                                } else {
+                                    val rows = homeFamilyReminderRows(state, reminders, owner)
+                                    val pending = homeMemoryItems(state, memory).count { it.subject == owner && it.status == "PENDING" }
+                                    val next = homeNextFamilyReminder(state, reminders, owner)
+                                    NianNianHeroCard {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                StatusTag("● 今日守护", Sage700, Color.White)
+                                                Text(elderName, style = MaterialTheme.typography.headlineSmall)
+                                                Caption(if (reminders.offline) "提醒暂时无法同步" else "查看已授权的提醒与家庭记忆")
                                             }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (r.done) NianNianIcons.Check else if (r.isMedication) NianNianIcons.Pill else NianNianIcons.Droplet,
-                                        contentDescription = null,
-                                        tint = if (r.done) FSage700 else if (r.isNext) FPersimmon600 else FInkSoft,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.width(12.dp))
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = r.time,
-                                            fontFamily = FontFamily.Serif,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 15.5.sp,
-                                            color = FInk
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = r.title,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 15.5.sp,
-                                            color = FInk
-                                        )
-                                    }
-                                    Text(
-                                        text = r.detail,
-                                        fontSize = 13.sp,
-                                        color = FInkMute
-                                    )
-                                }
-
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (r.done) FSage50 else if (r.isNext) FPersimmon50 else FPaperDeep
-                                ) {
-                                    Text(
-                                        text = if (r.done) "已完成 ✓" else if (r.isNext) "接下来" else "待执行",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (r.done) FSage700 else if (r.isNext) FPersimmon700 else FInkMute,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(30.dp))
-
-                // 5. Family Memory Verification Section
-                Column(modifier = Modifier.padding(horizontal = 24.dp)) {
-                    Text(
-                        text = "家庭记忆库",
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 22.sp,
-                        color = FInk
-                    )
-                    Text(
-                        text = "候选经家人核对确认后，小念才作为事实引用",
-                        fontSize = 14.sp,
-                        color = FInkSoft
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    memoryCandidates.forEach { c ->
-                        Surface(
-                            shape = RoundedCornerShape(26.dp),
-                            color = FPaperCard,
-                            shadowElevation = 2.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(18.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = if (c.confirmed) FSage50 else FPersimmon50
-                                    ) {
-                                        Text(
-                                            text = if (c.confirmed) "✓ 已确认家庭事实" else "✦ 待核对记忆候选",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (c.confirmed) FSage700 else FPersimmon700,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                    Text(text = c.source, fontSize = 12.sp, color = FInkMute)
-                                }
-
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = c.title,
-                                    fontFamily = FontFamily.Serif,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 18.sp,
-                                    color = FInk
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = c.content,
-                                    fontSize = 14.5.sp,
-                                    lineHeight = 22.sp,
-                                    color = FInkSoft
-                                )
-
-                                if (!c.confirmed) {
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(
-                                            onClick = {
-                                                backendMemories.find { it.id == c.id }?.let { item ->
-                                                    models.memories.transition(item.id, "confirm")
+                                            CompanionAvatar(72.dp)
+                                        }
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                            CareMetric("今日提醒", if (reminders.offline) "—" else "${rows.count { it.done }} / ${rows.size}",
+                                                "以反馈为准", Modifier.weight(1f))
+                                            CareMetric("下次提醒", next?.substringBefore("  ")?.substringAfterLast(' ') ?: "—",
+                                                next?.substringAfter("  ").orEmpty().ifBlank { "暂无记录" }, Modifier.weight(1f))
+                                            CareMetric("待确认记忆", "$pending 条", "待家人确认", Modifier.weight(1f))
+                                        }
+                                        Surface(shape = RoundedCornerShape(18.dp), color = PaperCard.copy(alpha = .94f)) {
+                                            Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically) {
+                                                    Text("✦ 今日交流小结", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = Persimmon700)
+                                                    StatusTag(if (summaryAllowed) "已授权" else "未授权")
                                                 }
-                                            },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = FSage700,
-                                                contentColor = Color.White
-                                            ),
-                                            shape = CircleShape,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(44.dp)
-                                        ) {
-                                            Text(text = "✓ 核对无误，确认为家庭事实", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Bottom Navigation Bar
-            Surface(
-                color = FPaperCard.copy(alpha = 0.96f),
-                shadowElevation = 8.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceAround
-                ) {
-                    listOf(
-                        Triple(FamilyNavTab.CARE, "守护", NianNianIcons.Sun),
-                        Triple(FamilyNavTab.POST, "留言", NianNianIcons.MessageCircle),
-                        Triple(FamilyNavTab.MEMORIES, "记忆库", NianNianIcons.HeartHandshake),
-                        Triple(FamilyNavTab.SETTINGS, "家庭设置", NianNianIcons.Settings)
-                    ).forEach { (tab, label, icon) ->
-                        val selected = activeTab == tab
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable {
-                                    when (tab) {
-                                        FamilyNavTab.POST -> feature = HomeFeature.MESSAGES
-                                        FamilyNavTab.SETTINGS -> familySettingSheetOpen = true
-                                        FamilyNavTab.CARE -> {
-                                            activeTab = tab
-                                            scope.launch { scrollState.animateScrollTo(0) }
-                                        }
-                                        FamilyNavTab.MEMORIES -> {
-                                            feature = HomeFeature.MEMORIES
-                                        }
-                                    }
-                                }
-                                .padding(vertical = 4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(64.dp)
-                                    .height(36.dp)
-                                    .clip(CircleShape)
-                                    .background(if (selected) FSage100 else Color.Transparent),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = label,
-                                    tint = if (selected) FSage700 else FInkSoft,
-                                    modifier = Modifier.size(23.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = label,
-                                fontSize = 13.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (selected) FInk else FInkSoft
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Toast Snackbar
-        AnimatedVisibility(
-            visible = toast != null,
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 20.dp, vertical = 96.dp)
-        ) {
-            Surface(shape = RoundedCornerShape(18.dp), color = FInk, shadowElevation = 10.dp) {
-                Text(
-                    text = toast.orEmpty(),
-                    color = FPaper,
-                    fontSize = 15.sp,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 13.dp)
-                )
-            }
-        }
-
-        // Add Reminder Sheet
-        if (addReminderSheetOpen) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(FInk.copy(alpha = 0.4f))
-                    .clickable { addReminderSheetOpen = false },
-                contentAlignment = Alignment.BottomCenter
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                    color = FPaperCard,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = false) {}
-                ) {
-                    Column(modifier = Modifier.padding(24.dp)) {
-                        Text(
-                            text = "为$subjectName 添加生活提醒",
-                            fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 22.sp,
-                            color = FInk
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        OutlinedTextField(
-                            value = newRemTime,
-                            onValueChange = { newRemTime = it },
-                            label = { Text("提醒时间 HH:mm") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = newRemTitle,
-                            onValueChange = { newRemTitle = it },
-                            label = { Text("提醒事项（例如：傍晚阳台收衣服）") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Button(
-                            onClick = {
-                                val t = newRemTitle.trim()
-                                when {
-                                    t.isBlank() -> toast = "请填写提醒事项。"
-                                    family.isBlank() || subjectId.isBlank() -> toast = "请先登录并选择已加入家庭的长辈。"
-                                    state.offline || state.error.isNotBlank() || state.pendingWrite -> toast = "请恢复连接并核对授权后重试。"
-                                    runCatching { LocalTime.parse(newRemTime) }.isFailure -> toast = "请按 HH:mm 填写有效时间。"
-                                    else -> scope.launch {
-                                        var saved = false
-                                        models.reminders.save(subjectId, t, "${state.userName}添加的生活提醒", LocalDate.now().toString(),
-                                            newRemTime, "Asia/Shanghai", "CALENDAR", true, false,
-                                            onSaved = { saved = true })?.join()
-                                        val result = models.reminders.state.value
-                                        if (result.family == family && result.user == state.userId) {
-                                            if (saved) {
-                                                newRemTitle = ""
-                                                addReminderSheetOpen = false
-                                            }
-                                            toast = result.error.ifBlank { result.message.ifBlank { "提醒尚未保存，请稍后重试。" } }
-                                        }
-                                    }
-                                }
-                            },
-                            enabled = !state.busy && !remindersState.busy,
-                            colors = ButtonDefaults.buttonColors(containerColor = FInk, contentColor = FPaper),
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(vertical = 14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(text = "保存并同步至长辈提醒", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Family Settings & Backend Console Sheet
-        if (familySettingSheetOpen) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(FInk.copy(alpha = 0.4f))
-                    .clickable { familySettingSheetOpen = false },
-                contentAlignment = Alignment.BottomCenter
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                    color = FPaperCard,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = false) {}
-                ) {
-                    Column(modifier = Modifier.padding(24.dp)) {
-                        Text(
-                            text = "家庭设置与长辈授权边界",
-                            fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 22.sp,
-                            color = FInk
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Surface(shape = RoundedCornerShape(20.dp), color = FSage50, modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = "记忆、提醒、交流摘要与家人通知均以长辈本人的当前授权为准，可在完整家庭设置中查看或撤回。系统不提供陪伴对话的原始录音或逐字稿。",
-                                fontSize = 14.sp,
-                                lineHeight = 22.sp,
-                                color = FInkSoft,
-                                modifier = Modifier.padding(16.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
-                        if (state.loggedIn) {
-                            Surface(shape = RoundedCornerShape(16.dp), color = FPaperDeep, modifier = Modifier.fillMaxWidth()) {
-                                Column(modifier = Modifier.padding(14.dp)) {
-                                    Text(
-                                        text = homeConnectionStatus(state),
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = FSage700
-                                    )
-                                    Text(
-                                        text = "收到长辈有效授权：${state.permissions.count { homeConsentGranted(it) }} 项 · 家庭成员：${state.members.size} 人",
-                                        fontSize = 13.sp,
-                                        color = FInkSoft
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        listOf(
-                                            HomeFeature.REMINDERS to "提醒管理",
-                                            HomeFeature.MEMORIES to "记忆与照片",
-                                            HomeFeature.MESSAGES to "家人留言",
-                                            HomeFeature.NOTIFICATIONS to "家人通知",
-                                            HomeFeature.CONVERSATION to "交流回顾",
-                                            HomeFeature.REPORTS to "统计与周报"
-                                        ).forEach { (feat, label) ->
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = FPaperCard,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(34.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable {
-                                                        familySettingSheetOpen = false
-                                                        feature = feat
-                                                    }
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Text(text = label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = FInk)
-                                                }
+                                                if (summaryAllowed) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Text("仅展示简要主题，不展示聊天原文", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = InkSoft)
+                                                    SoftButton("查看小结", enabled = canWrite && preferences?.busy == false,
+                                                        color = Persimmon50, ink = Persimmon700, outline = Persimmon300) { sheet = "reason" }
+                                                } else Caption("长辈暂未开启交流小结共享。")
                                             }
                                         }
                                     }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        CareAction(if (subjects.size == 1) "给长辈留言" else "给家中长辈留言",
+                                            "真人留言 · 带已读回执", NianNianIcons.Mail, true, Modifier.weight(1f)) {
+                                            feature = HomeFeature.COMPOSE_MESSAGE
+                                        }
+                                        CareAction("本周陪伴周报", "陪伴小结与关心建议", NianNianIcons.Chart, false, Modifier.weight(1f)) {
+                                            feature = HomeFeature.REPORTS
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        CareAction("添加生活提醒", "同步到${elderName}的提醒", NianNianIcons.Bell, false, Modifier.weight(1f)) {
+                                            sheet = "new-reminder"
+                                        }
+                                        CareAction("录入家庭记忆", "记录往事与私有照片", NianNianIcons.Camera, true, Modifier.weight(1f)) {
+                                            sheet = "new-memory"
+                                        }
+                                    }
                                 }
                             }
-                            Spacer(modifier = Modifier.height(10.dp))
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                familySettingSheetOpen = false
-                                feature = HomeFeature.VOICES
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("家人声音 · 音色克隆", color = FInk)
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Surface(
-                            shape = CircleShape,
-                            color = FPaperDeep,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    familySettingSheetOpen = false
-                                    onOpenFamilySettings()
-                                }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(text = if (state.loggedIn) "家庭配对与授权设置" else "注册 / 登录并连接家人",
-                                    fontSize = 14.sp, fontWeight = FontWeight.Medium, color = FInk)
+                            1 -> {
+                                PageTitle("${elderName}的提醒", "点开单条提醒可查看反馈记录。")
+                                ReminderManagementPage(models.reminders, family, state.userId, owner, canWrite)
                             }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Button(
-                            onClick = { familySettingSheetOpen = false },
-                            colors = ButtonDefaults.buttonColors(containerColor = FInk, contentColor = FPaper),
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                        ) {
-                            Text(text = "好的", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            2 -> {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(Modifier.weight(1f)) { PageTitle("记忆与消息") }
+                                    when (segment) {
+                                        0 -> SoftButton("＋ 录入", enabled = canWrite && owner.isNotBlank(),
+                                            color = Sage700, ink = Color.White) { sheet = "new-memory" }
+                                        1 -> SoftButton("＋ 留言", enabled = canWrite && models.messages != null,
+                                            color = Sage700, ink = Color.White) { feature = HomeFeature.COMPOSE_MESSAGE }
+                                    }
+                                }
+                                Choices(listOf(0 to "家庭记忆", 1 to "家庭留言", 2 to "通知"), segment, mapOf(2 to unread)) { segment = it }
+                                when (segment) {
+                                    0 -> MemoryPage(models.memories, family, state.userId, owner, owner.isNotBlank(), offline = false,
+                                        allowWrites = !state.pendingWrite, showCreateButton = false)
+                                    1 -> HomeLetterList(state, models.messages)
+                                    2 -> if (owner.isNotBlank() && models.notifications != null) {
+                                        NotificationPanel(models.notifications, family, state.userId, listOfNotNull(subject),
+                                            unavailable = state.pendingWrite, authorizationKey = authorization, manageLifecycle = false)
+                                    } else NianNianEmptyState("暂无通知", "长辈加入后可接收关注通知并设置免打扰。")
+                                }
+                            }
+                            else -> {
+                                PageTitle("家庭与定制")
+                                AccountMessages(state, model)
+                                Caption("陪伴定制与守护设置")
+                                NianNianCard(spacing = 0.dp) {
+                                    SettingsRow("主动陪伴时段", preferences?.takeIf { it.loaded }?.let { "${it.start}–${it.end} · 每日上限 ${it.cap} 次" }
+                                        ?: "提议问候时间与每日次数", onClick = { sheet = "proactive" }) {
+                                        preferences?.takeIf { it.loaded }?.let { StatusTag(if (it.confirmed) "已确认" else "待确认") }
+                                            ?: Text("›", color = InkMute)
+                                    }
+                                    SettingsDivider()
+                                    SettingsRow("家人声音与陪伴形象", "管理声线、了解长辈形象授权", onClick = { sheet = "appearance" })
+                                    SettingsDivider()
+                                    SettingsRow("紧急联系人", "登记联系方式及接收权限", onClick = { sheet = "contacts" })
+                                    SettingsDivider()
+                                    SettingsRow("后台通知设置", "查看本机通知与系统权限", onClick = { sheet = "background" })
+                                }
+                                FamilyMembership(state, model, true, showHeading = false)
+                                FamilyMembers(state, model)
+                                Caption("长辈授权边界（只读）")
+                                NianNianCard(spacing = 0.dp) {
+                                    if (owner.isBlank()) Caption("长辈加入后可查看其共享授权。")
+                                    else consentLabels.entries.forEachIndexed { index, (scope, label) ->
+                                        if (index > 0) SettingsDivider()
+                                        val grant = state.permissions.find { it.subject == owner && it.scope == scope }
+                                        SettingsRow(label, "由长辈本人决定") {
+                                            val active = grant?.let(::homeConsentGranted) == true
+                                            StatusTag(permissionLabel(grant), if (active) Sage50 else PaperDeep, if (active) Sage700 else InkSoft)
+                                        }
+                                    }
+                                }
+                                FamilyAccountActions(state, model, version, accountData)
+                            }
                         }
                     }
                 }
             }
         }
-
-        feature?.let { target ->
-            HomeFeatureSheet(target, state, models, subjects.filter { it.first == subjectId }.ifEmpty { subjects }, false) {
-                feature = null
+    }
+    when (sheet) {
+        "new-reminder" -> ReminderCreationSheet(models.reminders, family, state.userId, owner, canWrite) { sheet = "" }
+        "new-memory" -> MemoryEditor(models.memories, family, state.userId, owner, canWrite) { sheet = "" }
+        "reason" -> if (summaryAllowed) NianNianBottomSheet("请选择本次查阅理由", { sheet = "" }) {
+            Caption("为尊重长辈隐私，仅展示简要主题，不展示聊天原文。")
+            listOf("FAMILY_CHECK_IN" to "关心近况", "FOLLOW_UP" to "跟进交流").forEach { (reason, label) ->
+                NianNianSageButton(label, enabled = canWrite && preferences?.busy == false) {
+                    models.tools.summary(reason)
+                    sheet = "summary"
+                }
             }
+        }
+        "summary" -> if (preferences != null && summaryAllowed) NianNianBottomSheet("最新交流摘要", {
+            models.tools.dismissSummary()
+            sheet = ""
+        }) {
+            if (preferences.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (preferences.summary.isNotBlank()) Text(preferences.summary)
+            if (preferences.message.isNotBlank()) Caption(preferences.message)
+        }
+        "proactive" -> NianNianBottomSheet("主动陪伴时段", { sheet = "" }) {
+            if (preferences != null) ProactiveSettings(models.tools, preferences, elder = false, enabled = canWrite)
+            else Caption("长辈加入家庭后可提议陪伴时间。")
+        }
+        "contacts" -> NianNianBottomSheet("紧急联系人", { sheet = "" }) { ContactSettingsPanel(model, family, state.pendingWrite) }
+        "background" -> NianNianBottomSheet("后台通知设置", { sheet = "" }) { models.notificationSettings() }
+        "appearance" -> NianNianBottomSheet("家人声音与陪伴形象", { sheet = "" }) {
+            Caption("长辈可在自己的「我的 → 陪伴形象与声音」授权并选择形象。")
+            SettingsRow("家人声音", "录入、试听及管理授权声线", onClick = { sheet = ""; feature = HomeFeature.VOICES })
+            SettingsDivider()
+            SettingsRow("家庭记忆照片", "通过家庭记忆管理私有照片", enabled = owner.isNotBlank(),
+                onClick = { sheet = ""; segment = 0; tab = 2 })
+        }
+    }
+    feature?.let { HomeFeatureSheet(it, state, models, listOfNotNull(subject), false) { feature = null } }
+}
+
+@Composable
+private fun CareMetric(label: String, value: String, detail: String, modifier: Modifier) {
+    Surface(modifier, shape = RoundedCornerShape(16.dp), color = PaperCard.copy(alpha = .92f)) {
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Caption(label)
+            Text(value, style = MaterialTheme.typography.titleLarge, maxLines = 1)
+            Text(detail, color = Sage700, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun CareAction(title: String, subtitle: String, icon: ImageVector, sage: Boolean,
+    modifier: Modifier, onClick: () -> Unit) {
+    NianNianCard(modifier, onClick = onClick) {
+        Surface(Modifier.size(34.dp), RoundedCornerShape(11.dp),
+            color = if (sage) Sage50 else Persimmon50, contentColor = if (sage) Sage700 else Persimmon600) {
+            Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(18.dp)) }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = InkMute)
+        }
+    }
+}
+
+@Composable
+private fun FamilyAccountActions(state: CompanionState, model: CompanionModel, version: String, accountData: () -> Unit) {
+    NianNianCard(spacing = 0.dp) {
+        SettingsRow("数据与注销", "导出本人数据，或查看删除进度", onClick = accountData)
+    }
+    AccountExit(state, model, version)
+}
+
+@Composable
+internal fun ProactiveSettings(model: ConversationToolsModel, state: ConversationToolsState, elder: Boolean, enabled: Boolean) {
+    val editable = enabled && !state.busy
+    if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (state.message.isNotBlank() && state.summary.isBlank()) Caption(state.message)
+    if (!state.loaded) {
+        TextButton(enabled = editable, onClick = model::refresh) { Text("读取当前设置") }
+        return
+    }
+    Caption("仅在已连接的聊天页面显示邀请，由长辈选择是否回应。")
+    Caption("时区 · ${state.timezone} · " + if (state.confirmed) "长辈已确认" else "等待长辈确认")
+    if (elder) {
+        Text("${state.start}–${state.end} · 每天最多 ${state.cap} 次")
+        if (state.quietStart.isNotBlank()) Caption("免打扰 · ${state.quietStart}–${state.quietEnd}")
+        NianNianPrimaryButton("确认家人提议", enabled = editable && !state.confirmed && state.cap > 0, onClick = model::confirm)
+    } else {
+        var zone by remember(state.version) { mutableStateOf(state.timezone) }
+        var start by remember(state.version) { mutableStateOf(state.start) }
+        var end by remember(state.version) { mutableStateOf(state.end) }
+        var quietStart by remember(state.version) { mutableStateOf(state.quietStart.ifBlank { "22:00" }) }
+        var quietEnd by remember(state.version) { mutableStateOf(state.quietEnd.ifBlank { "08:00" }) }
+        var quiet by remember(state.version) { mutableStateOf(state.quietStart.isNotBlank()) }
+        var cap by remember(state.version) { mutableIntStateOf(state.cap) }
+        TimeChoice("开始", start) { start = it }
+        TimeChoice("结束", end) { end = it }
+        Field(zone, { zone = it.take(80) }, "时区")
+        NianNianSwitchRow("夜间免打扰", quiet) { quiet = it }
+        if (quiet) {
+            TimeChoice("免打扰开始", quietStart) { quietStart = it }
+            TimeChoice("免打扰结束", quietEnd) { quietEnd = it }
+        }
+        Text("每日邀请次数")
+        Choices(listOf(0 to "关闭", 1 to "1 次", 2 to "2 次", 3 to "3 次"), cap) { cap = it }
+        NianNianSageButton("提交提议", enabled = editable && zone.isNotBlank()) {
+            model.propose(zone, start, end, quietStart.takeIf { quiet }.orEmpty(), quietEnd.takeIf { quiet }.orEmpty(), cap.toString())
         }
     }
 }

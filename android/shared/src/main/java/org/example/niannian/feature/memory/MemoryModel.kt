@@ -50,17 +50,20 @@ class MemoryModel(private val gateway: MemoryGateway, private val taskScope: Cor
         return (0 until titles.length()).map(titles::getString)
     }
 
-    fun bind(familyId: String, userId: String): Job? {
-        if (current.value.familyId == familyId && current.value.userId == userId) return null
+    private var includeCandidates = false
+
+    fun bind(familyId: String, userId: String, includeCandidates: Boolean = false): Job? {
+        if (current.value.familyId == familyId && current.value.userId == userId && this.includeCandidates == includeCandidates) return null
         clear()
+        this.includeCandidates = includeCandidates
         current.value = MemoryState(familyId = familyId, userId = userId)
         return refresh()
     }
 
-    private fun action(work: suspend (Int) -> Unit): Job? {
+    private fun action(preservePhoto: Boolean = false, work: suspend (Int) -> Unit): Job? {
         if (current.value.busy || current.value.familyId.isBlank()) return null
         val stamp = generation
-        current.value = current.value.copy(busy = true, error = "", message = "", photo = null)
+        current.value = current.value.copy(busy = true, error = "", message = "", photo = current.value.photo.takeIf { preservePhoto })
         job = (taskScope ?: viewModelScope).launch {
             try { work(stamp) }
             catch (cancelled: CancellationException) { throw cancelled }
@@ -82,12 +85,21 @@ class MemoryModel(private val gateway: MemoryGateway, private val taskScope: Cor
             (0 until (photos?.length() ?: 0)).map { photos!!.getJSONObject(it).getString("id") })
     }
 
-    private suspend fun load(stamp: Int) {
+    private suspend fun load(stamp: Int, retainSelection: Boolean = false) {
         val snapshot = current.value
-        val suffix = if (snapshot.candidates) "&pending_confirmation=true" else ""
-        val rows = gateway.list("/v1/memories?family_id=${snapshot.familyId}&limit=100$suffix").map(::item)
-        if (stamp == generation) current.value = current.value.copy(items = rows, selected = null, photo = null)
+        val path = "/v1/memories?family_id=${snapshot.familyId}&limit=100"
+        val visible = gateway.list(path + if (!includeCandidates && snapshot.candidates) "&pending_confirmation=true" else "")
+        val pending = if (includeCandidates) gateway.list("$path&pending_confirmation=true") else emptyList()
+        val rows = (visible + pending).map(::item).distinctBy { it.id }
+        if (stamp == generation) current.value = current.value.copy(
+            items = rows, selected = current.value.selected?.takeIf { old -> retainSelection &&
+                rows.any { it.id == old.id && it.version == old.version } }, photo = snapshot.photo.takeIf { retainSelection && current.value.selected != null &&
+                rows.any { it.id == snapshot.selected?.id && it.version == snapshot.selected?.version } }
+        )
     }
+
+    fun refreshList() = action(preservePhoto = true) { load(it, retainSelection = true) }
+    fun dismissDetail() { current.value = current.value.copy(selected = null, photo = null) }
 
     fun refresh() = action { load(it) }
     fun showCandidates(value: Boolean): Job? {
@@ -137,7 +149,7 @@ class MemoryModel(private val gateway: MemoryGateway, private val taskScope: Cor
         val snapshot = current.value
         if (snapshot.familyId.isNotBlank() &&
             (snapshot.familyId != familyId || snapshot.userId != userId)) return
-        bind(familyId, userId)
+        bind(familyId, userId, includeCandidates)
         awaitIdle()
         if (current.value.familyId != familyId || current.value.userId != userId ||
             current.value.error.isNotEmpty() || current.value.pending) return
@@ -160,6 +172,15 @@ class MemoryModel(private val gateway: MemoryGateway, private val taskScope: Cor
         require(confirmed.getString("status") == "AVAILABLE") { "照片未通过内容检查，已隔离；请换一张照片。" }
         val result = item(gateway.call("/v1/memories/$id"))
         if (stamp == generation) current.value = current.value.copy(selected = result, message = "照片已检查并去除附加元数据。")
+    }
+    fun deletePhoto(memoryId: String, photoId: String) = action { stamp ->
+        require(current.value.selected?.let { it.id == memoryId && photoId in it.attachments } == true)
+        gateway.call("/v1/files/$photoId", "DELETE", JSONObject(), true)
+        val updated = item(gateway.call("/v1/memories/$memoryId"))
+        if (stamp == generation) {
+            current.value = current.value.copy(selected = updated, photo = null, message = "照片已隐藏，服务端将清理文件。")
+            load(stamp, retainSelection = true)
+        }
     }
     fun photo(id: String) = action { stamp ->
         val signed = gateway.call("/v1/files/$id/download-url")

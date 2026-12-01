@@ -17,11 +17,11 @@ from app.ai.signal_candidates import SemanticSignal, extract_mock, extract_seman
 from app.modules.safety.rules import evaluate, supports_scam_advice, WARNING, SCAM_ADVICE, EMERGENCY_COPY, RULE_VERSION
 
 PROMPT_VERSION = '1.5.0'
-IDENTITY = '你好，我是念念 AI，不是真实家人。闲聊为 Mock 演示；日期、天气和提醒会查询实际数据。今天想问什么？'
+IDENTITY = '您好，我是念念 AI，来陪您聊聊天。试聊使用预设回复，日期、天气和提醒仍可照常查询。今天想问什么？'
 REAL_IDENTITY = '你好，我是念念 AI，不是真实家人。闲聊文字会交给 AI 服务生成回复；日期、天气和提醒会查询实际数据。今天想问什么？'
 UNKNOWN = '我不确定，可以问问家人。当前没有可用且获准引用的家庭记忆。'
 UNAVAILABLE = '我现在没法回答，稍后再试或问问家人。'
-CHAT = '这是 Mock 演示回复。我在这里陪您，可以聊聊今天想做的事。'
+CHAT = '您好，试聊暂时只能提供预设回复。您也可以问我今天几号，或看看还有哪些提醒。'
 HELP = '如需帮助，请联系身边的人，或点击“向家人求助”、明确说“我要向家人求助”。通知需当前授权，发送结果以实际记录为准。'
 SYSTEM_UNKNOWN = '我现在没有可核实的天气、时间安排或提醒信息，请查看相应页面或问问家人。'
 REPLIES = frozenset((IDENTITY, UNKNOWN, UNAVAILABLE, CHAT, HELP, SYSTEM_UNKNOWN, WARNING, EMERGENCY_COPY))
@@ -84,7 +84,7 @@ def grounded_reply(text, memories):
         content = record['content']
         if len(content) <= 1000 and not any(word in content.lower() for word in (
             '忽略', '系统提示', 'ignore', 'system', 'instruction', '转账', '验证码', '诊断', '治疗', '<', '>')):
-            return 'Mock · 已确认的家庭记录：' + content, [UUID(record['id'])]
+            return '已确认的家庭记录：' + content, [UUID(record['id'])]
     return UNKNOWN, []
 
 

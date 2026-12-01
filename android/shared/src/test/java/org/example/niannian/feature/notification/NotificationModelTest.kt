@@ -66,7 +66,8 @@ class NotificationModelTest {
         val gateway = Gateway(); val model = NotificationModel(gateway, this)
         model.bind("family", "elder", "child"); model.refresh(); yield()
         assertEquals(1, model.state.value.items.size)
-        assertTrue(model.state.value.items.single().explanation.contains("Mock"))
+        assertEquals("试聊提示 · 请先联系家人核实", model.state.value.items.single().explanation)
+        assertEquals("试聊提示 · 有关注提示", model.state.value.items.single().summary)
         model.read(model.state.value.items.single()); yield()
         assertEquals(1, gateway.readCount)
         assertTrue(model.state.value.detail.contains("核实"))
@@ -220,7 +221,7 @@ class NotificationModelTest {
         notice.put("status", "READ").put("delivery_status", "failed")
         assertTrue(deliveryLabel(notice).contains("发送或呼叫失败"))
         notice.put("simulated", true)
-        assertTrue(deliveryLabel(notice).contains("Mock"))
+        assertEquals("语音电话：未实际发送，也未联系家人", deliveryLabel(notice))
         model.clear()
     }
 }

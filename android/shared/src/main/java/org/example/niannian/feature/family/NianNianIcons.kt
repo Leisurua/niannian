@@ -10,6 +10,56 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 object NianNianIcons {
+    val User = strokeIcon("User") {
+        strokePath {
+            moveTo(16f, 8f); arcTo(4f, 4f, 0f, true, true, 8f, 8f)
+            arcTo(4f, 4f, 0f, true, true, 16f, 8f)
+            moveTo(4f, 21f); curveTo(5.5f, 12f, 18.5f, 12f, 20f, 21f)
+        }
+    }
+    val Home = strokeIcon("Home") {
+        strokePath {
+            moveTo(3f, 11f); lineTo(12f, 3f); lineTo(21f, 11f)
+            moveTo(5f, 10f); verticalLineTo(21f); horizontalLineTo(19f); verticalLineTo(10f)
+        }
+    }
+    val Bell = strokeIcon("Bell") {
+        strokePath {
+            moveTo(18f, 8f); curveTo(18f, 0f, 6f, 0f, 6f, 8f)
+            curveTo(6f, 15f, 3f, 16f, 3f, 18f); horizontalLineTo(21f)
+            curveTo(21f, 16f, 18f, 15f, 18f, 8f)
+            moveTo(10f, 21f); curveTo(11f, 22.5f, 13f, 22.5f, 14f, 21f)
+        }
+    }
+    val Phone = strokeIcon("Phone") {
+        strokePath {
+            moveTo(8f, 3f); lineTo(10f, 8f); lineTo(7.5f, 10f)
+            curveTo(9f, 13f, 11f, 15f, 14f, 16.5f)
+            lineTo(16f, 14f); lineTo(21f, 16f); verticalLineTo(20f)
+            curveTo(21f, 24f, 10f, 20f, 6f, 15f)
+            curveTo(2f, 11f, 0f, 3f, 4f, 3f); close()
+        }
+    }
+    val Mail = strokeIcon("Mail") {
+        strokePath {
+            moveTo(2f, 5f); horizontalLineTo(22f); verticalLineTo(19f); horizontalLineTo(2f); close()
+            moveTo(2f, 7f); lineTo(12f, 13f); lineTo(22f, 7f)
+        }
+    }
+    val Chart = strokeIcon("Chart") {
+        strokePath {
+            moveTo(3f, 3f); verticalLineTo(21f); horizontalLineTo(22f)
+            moveTo(7f, 15f); lineTo(11f, 10f); lineTo(14f, 13f); lineTo(20f, 7f)
+        }
+    }
+    val Camera = strokeIcon("Camera") {
+        strokePath {
+            moveTo(2f, 7f); horizontalLineTo(7f); lineTo(9f, 4f); horizontalLineTo(15f)
+            lineTo(17f, 7f); horizontalLineTo(22f); verticalLineTo(20f); horizontalLineTo(2f); close()
+            moveTo(16f, 13f); arcTo(4f, 4f, 0f, true, true, 8f, 13f)
+            arcTo(4f, 4f, 0f, true, true, 16f, 13f)
+        }
+    }
     private fun strokeIcon(
         name: String,
         strokeWidth: Float = 2.1f,
