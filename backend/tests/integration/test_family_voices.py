@@ -71,23 +71,60 @@ def test_owner_approval_publication_cloud_stream_and_revoke(system, family_voice
     assert post(client, '/v1/consents', home[4], dict(family_id=home[0], subject_user_id=home[3],
         grantee_user_id=home[3], scope='VOICE', source='SETTINGS')).status_code == 201
     cid = start(client, home)
-    app.state.family_voice_provider = Provider()
+
+    class CountingProvider(Provider):
+        def __init__(self):
+            self.rates = []
+
+        async def stream(self, text, voice_id, speed=1.0):
+            self.rates.append(speed)
+            async for pcm in super().stream(text, voice_id, speed):
+                yield pcm
+
+    provider = CountingProvider()
+    app.state.family_voice_provider = provider
     try:
         with client.websocket_connect('/v1/ws/conversations/' + cid, headers=home[4]) as ws:
             previous = ws.receive_json()['sequence']
+
+            def receive_audio(reply):
+                nonlocal previous
+                chunks = []
+                while True:
+                    event = ws.receive_json()
+                    assert event['sequence'] == previous + 1
+                    previous = event['sequence']
+                    if event['type'] == 'assistant.text':
+                        assert event['payload']['speech_mode'] == 'cloud'
+                    if event['type'] == 'tts.chunk':
+                        chunks.append(event['payload']['audio'])
+                    assert event['type'] not in ('error', 'tts.error'), event
+                    if event['type'] == 'tts.end':
+                        assert chunks and event['in_reply_to'] == reply
+                        return chunks, event['payload']['playback_id']
+
             ws.send_json(ws_frame(cid, 'session.start', 1, dict(client_session_id='test', input_mode='TEXT', audio_capabilities=['pcm_v1'])))
-            seen = []
-            while 'tts.end' not in seen:
-                event = ws.receive_json()
-                assert event['sequence'] == previous + 1
-                previous = event['sequence']
-                seen.append(event['type'])
-                if event['type'] == 'assistant.text':
-                    assert event['payload']['speech_mode'] == 'cloud'
-            assert 'tts.chunk' in seen
+            receive_audio(1)
+            ws.send_json(ws_frame(cid, 'text.input', 2, {'text': '你好'}))
+            original, original_id = receive_audio(2)
+            ws.send_json(ws_frame(cid, 'repeat', 3))
+            repeated, repeated_id = receive_audio(3)
+            assert repeated == original and repeated_id != original_id
+            assert provider.rates == [1.0, 1.0]
+
+            ws.send_json(ws_frame(cid, 'slow_down', 4))
+            receive_audio(4)
+            ws.send_json(ws_frame(cid, 'repeat', 5, {'speech_rate': 0.8}))
+            receive_audio(5)
+            assert provider.rates == [1.0, 1.0, 0.8]
+
             assert client.delete(path, headers=home[2]).status_code == 202
             event = ws.receive_json()
             assert event['type'] == 'tts.error'
+            ws.send_json(ws_frame(cid, 'repeat', 6, {'speech_rate': 0.8}))
+            response = ws.receive_json()
+            assert response['type'] == 'assistant.text' and response['payload']['speech_mode'] == 'device'
+            assert provider.rates == [1.0, 1.0, 0.8]
         pref = client.get('/v1/voice-preferences', headers=home[4], params={'family_id': home[0]}).json()
         assert pref['voice_profile_id'] is None and pref['cloud_tts_allowed'] is True
 

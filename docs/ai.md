@@ -118,3 +118,5 @@ Mock 模式保留有限短语；诈骗组合和明确求助继续由独立确定
 会话保留文字输入协议；客户端以 session.start.audio_capabilities=["pcm_v1"] 协商输出音频。assistant.text.speech_mode 为 device/cloud/none，旧客户端保留系统朗读；新客户端接收 tts.start/chunk/end/error，使用 playback_id 与 in_reply_to 丢弃迟到音频。PCM 为 24 kHz、16-bit 单声道，每块最多 8192 字节，经 Base64 传输。只合成最终获准文本；当前服务端 MockTTS 不承担真实音频输出，真实链路位于 conversation/speech.py。
 
 voice.select 切换本人已获准音色，不清空对话；voice.selected 确认切换，音频事件携带 voice_profile_id，客户端丢弃旧音色包；text.input、repeat、slow_down 可携带 speech_rate（0.5—2）。音色选择按账号/家庭共享。录音、云端处理与生命周期边界见 security.md，配置见 deployment.md。
+
+每条 WebSocket 连接可缓存最近一次成功合成的家人音色 PCM，最多 30 秒。重播的回复文本、记忆依赖、音色版本和语速一致时复用音频，语速变化时重新合成。日期、天气和提醒的重播仍先重新查询。超出缓存上限的回复照常播放。

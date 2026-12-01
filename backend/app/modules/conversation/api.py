@@ -277,7 +277,8 @@ async def socket(websocket: WebSocket, conversation_id: UUID):
                     last_reply, last_records = UNKNOWN, ()
                     last_source_labels = source_labels
                     history.clear()
-                if raw is None and notice is None and not voice_changed and not speech.playback_id and (turn_task is None or turn_task not in done):
+                if (raw is None and notice is None and not voice_changed and not speech.playback_id
+                        and speech.cached is None and (turn_task is None or turn_task not in done)):
                     await db.commit()
                     continue
                 try:
@@ -298,7 +299,7 @@ async def socket(websocket: WebSocket, conversation_id: UUID):
                             pending_invitation = None
                             last_interaction = utcnow()
                         if message.type in ('interrupt', 'session.end', 'text.input', 'repeat', 'slow_down', 'voice.select'):
-                            await speech.stop()
+                            await speech.stop(clear_cache=message.type in ('session.end', 'text.input', 'voice.select'))
                         if message.type == 'session.start':
                             speech.enabled = 'pcm_v1' in message.payload.get('audio_capabilities', [])
                         if message.type == 'voice.select':
@@ -540,7 +541,7 @@ async def socket(websocket: WebSocket, conversation_id: UUID):
         else:
             await websocket.close(code=4403)
     finally:
-        await speech.stop()
+        await speech.stop(clear_cache=True)
         tasks = [task for task in (receive_task, turn_task, listen_task) if task is not None]
         for task in tasks:
             task.cancel()
