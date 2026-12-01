@@ -10,7 +10,7 @@ from app.platform.db import Base
 from app.platform.identifiers import utcnow
 
 
-EXPECTED_MIGRATION_HEAD = '20261121_password_accounts'
+EXPECTED_MIGRATION_HEAD = '20261130_voice_capacity'
 WORKER_SERVICE = 'worker'
 
 

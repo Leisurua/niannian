@@ -2749,6 +2749,7 @@ paths:
       - Family voices
       summary: Listing
       operationId: listVoiceProfiles
+      description: Lists voice profiles and returns max_active_profiles, the family's publication limit.
       parameters:
       - name: family_id
         in: query
@@ -3056,6 +3057,7 @@ paths:
       - Family voices
       summary: Activate
       operationId: activateVoiceProfile
+      description: The voice owner publishes a previewed profile for elders in the family. Up to five active profiles are allowed per family.
       parameters:
       - name: profile_id
         in: path
@@ -3078,6 +3080,8 @@ paths:
           content:
             application/json:
               schema: {}
+        '409':
+          description: VOICE_LIMIT_REACHED when five profiles are already active, or VOICE_STATE_INVALID if the profile cannot be published.
         '422':
           description: Validation Error
           content:

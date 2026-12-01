@@ -1,15 +1,21 @@
 import asyncio
 from io import BytesIO
 import json
+from pathlib import Path
+from uuid import UUID, uuid4
 import wave
 from zipfile import ZipFile
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from app.main import app
 from app.modules.voice import worker
+from app.modules.voice.models import VoicePreference, VoiceProfile
 from app.platform.config import get_settings
 from backend.tests.support import URL, household, post, start, ws_frame
-from sqlalchemy import text
+from sqlalchemy import insert, select, text
+from sqlalchemy.exc import DBAPIError
 
 pytestmark = pytest.mark.skipif(not URL, reason='Disposable PostgreSQL required')
 
@@ -143,6 +149,87 @@ def test_owner_approval_publication_cloud_stream_and_revoke(system, family_voice
     finally:
         del app.state.family_voice_provider
         get_settings.cache_clear()
+
+
+def test_family_can_keep_five_published_voices_and_reuse_a_released_slot(system, monkeypatch):
+    client, _, factory, storage = system
+    family_id, child, child_headers, elder, elder_headers = household(client)
+    monkeypatch.setenv('APP_ENV', 'dev')
+    monkeypatch.setenv('FAMILY_VOICE_ENABLED', 'true')
+    monkeypatch.setenv('FAMILY_VOICE_WORKSPACE_ID', 'fictional')
+    monkeypatch.setenv('FAMILY_VOICE_API_KEY', 'fictional')
+    get_settings.cache_clear()
+    settings = get_settings()
+    provider = Provider()
+    paths = []
+    for number, (owner, headers) in enumerate([(child, child_headers)] * 3 + [(elder, elder_headers)] * 3):
+        response = post(client, '/v1/voice-profiles', headers,
+                        dict(family_id=family_id, owner_user_id=owner, display_name=f'测试音色 {number + 1}'))
+        assert response.status_code == 201
+        path = f"/v1/voice-profiles/{response.json()['id']}"
+        assert client.put(path + '/sample', headers=headers, content=sample()).status_code == 200
+        assert post(client, path + '/approve', headers).json()['status'] == 'QUEUED'
+        assert asyncio.run(worker.run_one(factory, storage, settings, provider=provider))
+        paths.append((path, headers))
+
+    for path, headers in paths[:5]:
+        assert post(client, path + '/activate', headers).json()['status'] == 'ACTIVE'
+        if path == paths[0][0]:
+            assert client.put('/v1/voice-preferences', headers=elder_headers, json={
+                'family_id': family_id, 'voice_profile_id': path.rsplit('/', 1)[1], 'cloud_tts_allowed': True,
+            }).status_code == 200
+
+    query = {'family_id': family_id, 'available': True}
+    response = client.get('/v1/voice-profiles', headers=elder_headers, params=query).json()
+    assert response['max_active_profiles'] == 5
+    offered = response['items']
+    assert {row['id'] for row in offered} == {path.rsplit('/', 1)[1] for path, _ in paths[:5]}
+    preference = client.get('/v1/voice-preferences', headers=elder_headers, params={'family_id': family_id}).json()
+    assert preference['voice_profile_id'] == paths[0][0].rsplit('/', 1)[1]
+    assert post(client, paths[0][0] + '/activate', child_headers).json()['status'] == 'ACTIVE'
+
+    sixth, sixth_headers = paths[5]
+    response = post(client, sixth + '/activate', sixth_headers)
+    assert response.status_code == 409
+    assert response.json()['error']['code'] == 'VOICE_LIMIT_REACHED'
+    assert client.get(sixth, headers=sixth_headers).json()['status'] == 'READY'
+    assert client.delete(paths[1][0], headers=child_headers).status_code == 202
+    assert post(client, sixth + '/activate', sixth_headers).json()['status'] == 'ACTIVE'
+    offered = client.get('/v1/voice-profiles', headers=elder_headers, params=query).json()['items']
+    assert {row['id'] for row in offered} == {path.rsplit('/', 1)[1] for path, _ in paths if path != paths[1][0]}
+
+
+def test_voice_capacity_downgrade_preserves_active_voices_and_selection(system, monkeypatch):
+    client, engine, _, _ = system
+    family, owner, _, elder, _ = household(client)
+    family_id, owner_id, elder_id = map(UUID, (family, owner, elder))
+    selected_id, other_id = uuid4(), uuid4()
+    with engine.begin() as db:
+        db.execute(insert(VoiceProfile), [
+            dict(id=profile_id, family_id=family_id, owner_user_id=owner_id, creator_user_id=owner_id,
+                 display_name=label, status='ACTIVE')
+            for profile_id, label in ((selected_id, '虚构音色一'), (other_id, '虚构音色二'))
+        ])
+        db.execute(insert(VoicePreference), dict(family_id=family_id, owner_user_id=elder_id,
+            voice_profile_id=selected_id, cloud_tts_allowed=True))
+
+    backend = Path(__file__).resolve().parents[2]
+    config = Config(str(backend / 'alembic.ini'))
+    config.set_main_option('script_location', str(backend / 'alembic'))
+    monkeypatch.setenv('DATABASE_URL', URL)
+    get_settings.cache_clear()
+    with pytest.raises(DBAPIError, match='Cannot downgrade voice capacity'):
+        command.downgrade(config, '20261121_password_accounts')
+
+    with engine.connect() as db:
+        rows = db.execute(select(VoiceProfile.id, VoiceProfile.status)
+                          .where(VoiceProfile.family_id == family_id)).all()
+        assert dict(rows) == {selected_id: 'ACTIVE', other_id: 'ACTIVE'}
+        assert db.scalar(select(VoicePreference.voice_profile_id)
+                         .where(VoicePreference.family_id == family_id)) == selected_id
+        assert db.scalar(text("SELECT to_regclass('ix_voice_active_family') IS NOT NULL"))
+        assert db.scalar(text("SELECT to_regclass('uq_voice_active') IS NULL"))
+        assert db.scalar(text('SELECT version_num FROM alembic_version')) == '20261130_voice_capacity'
 
 
 def test_assisted_recording_requires_elders_approval_of_exact_sample(system, family_voice_settings):

@@ -3,7 +3,7 @@ from io import BytesIO
 import hashlib
 import wave
 from uuid import UUID
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from app.modules.auth.schemas import Input
 from app.modules.audit import service as audit
 from app.modules.family import service as family
@@ -14,6 +14,7 @@ from app.platform.identifiers import utcnow, uuid7
 from pydantic import Field
 
 MAX_SAMPLE = 2_880_044
+MAX_ACTIVE_VOICES = 5
 PREVIEW_TEXT = '您好，我是念念 AI。这是家人授权合成的声音，我可以陪您聊聊天。'
 
 
@@ -184,22 +185,23 @@ async def activate(db, actor, profile_id):
     if (row.status != 'READY' or not row.preview_key or not row.approved_at or not row.provider_voice_id
             or row.expires_at is None or row.expires_at <= utcnow()):
         raise AppError('VOICE_STATE_INVALID', '请等待制作成功并试听。', 409)
-    old = (await db.scalars(select(VoiceProfile).where(VoiceProfile.family_id == row.family_id,
-        VoiceProfile.owner_user_id == row.owner_user_id, VoiceProfile.status == 'ACTIVE'))).all()
-    for previous in old:
-        await revoke(db, previous, replacement_id=row.id)
-    await db.flush()
+    # access() holds the family row lock through the count and publication.
+    active_count = await db.scalar(select(func.count()).select_from(VoiceProfile).where(
+        VoiceProfile.family_id == row.family_id, VoiceProfile.status == 'ACTIVE'))
+    if active_count >= MAX_ACTIVE_VOICES:
+        raise AppError('VOICE_LIMIT_REACHED',
+            f'本家庭已启用 {MAX_ACTIVE_VOICES} 个音色，请先撤回一个再发布。', 409)
     row.status, row.expires_at = 'ACTIVE', None
     return row
 
 
-async def revoke(db, row, *, replacement_id=None):
+async def revoke(db, row):
     if row.status == 'DELETED':
         return
     row.status = 'REVOKED'
     prefs = (await db.scalars(select(VoicePreference).where(VoicePreference.voice_profile_id == row.id))).all()
     for pref in prefs:
-        pref.voice_profile_id = replacement_id
+        pref.voice_profile_id = None
     await tasks.enqueue(db, 'VOICE_CLEANUP', row.family_id, row.id, row.version, rearm=True)
 
 

@@ -97,7 +97,9 @@ fun FamilyVoicesPanel(model: VoiceProfilesModel, family: String, user: String, m
             "approve" -> "本人授权声音制作"; "activate" -> "确认试听效果并发布"; else -> "撤回并删除声音"
         }) }, text = { Text(when(action) {
             "approve" -> "请确认录音确实是您本人，并已试听。允许将这段录音发送至阿里云百炼制作音色，供本家庭当前及以后加入的老人使用。念念仍是AI，不代表您本人。成功后删除念念侧原录音；供应商可能留存调用数据，可随时撤回。"
-            "activate" -> "请确认已经试听，声音清楚且能体现您的音色。发布后替换您的旧音色，供本家庭老人选择。"
+            "activate" -> "请确认已经试听，声音清楚且能体现您的音色。" +
+                (state.maxActiveProfiles?.let { "发布后供本家庭老人选择，每个家庭可启用 ${it} 个音色。" }
+                    ?: "发布后替换您的旧音色，供本家庭老人选择。")
             else -> "立即停止使用该声音，并清理录音、试听与供应商音色。供应商副本的删除进度以服务记录为准。"
         }) }, confirmButton = { Button(onClick = { model.command(row, action); confirmation = null }) {
             Text(if (action == "delete") "确认删除" else "本人确认")
