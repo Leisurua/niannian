@@ -203,7 +203,7 @@ internal fun DeletionCompletionNotice(repository: FamilyRepository) {
             }
         }
         AlertDialog(onDismissRequest = acknowledge, title = { Text("账户删除完成") },
-            text = { Text("$COMPLETION_MESSAGE 可在本人数据管理中打开已保存的凭证查看详情。") },
+            text = { Text("$COMPLETION_MESSAGE 可打开已保存的凭证查看详情。") },
             confirmButton = { TextButton(onClick = acknowledge) { Text("知道了") } })
     }
 }

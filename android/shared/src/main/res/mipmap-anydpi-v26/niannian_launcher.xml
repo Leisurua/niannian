@@ -1,0 +1,4 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/niannian_launcher_paper" />
+    <foreground android:drawable="@drawable/niannian_launcher_foreground" />
+</adaptive-icon>

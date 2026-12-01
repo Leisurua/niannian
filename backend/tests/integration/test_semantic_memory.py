@@ -56,7 +56,7 @@ def test_real_semantic_questions_conversation_and_immediate_revoke(semantic):
         ws.send_json(ws_frame(cid, 'text.input', 2, {'text': '下周谁陪我去医院'}))
         assert ws.receive_json()['payload']['state'] == 'THINKING'
         answer = ws.receive_json()['payload']
-        assert answer['text'] == 'Mock · 已确认的家庭记录：' + FACT
+        assert answer['text'] == '已确认的家庭记录：' + FACT
         assert answer['source_labels'] == ['Mock', '获准家庭记忆']
         ws.receive_json()
         assert post(client, '/v1/consents/' + own + '/revoke', home[4]).status_code == 201

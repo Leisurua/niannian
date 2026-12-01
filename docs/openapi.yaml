@@ -1614,6 +1614,47 @@ paths:
                 $ref: '#/components/schemas/ConversationResponse'
         '404':
           $ref: '#/components/responses/NotFoundError'
+  /families/{family_id}/members/{owner_user_id}/latest-conversation-summary:
+    get:
+      tags:
+      - Conversations
+      operationId: getLatestConversationSummary
+      description: Returns the latest readable, unexpired summary for one family and elder. Each authorized read is audited.
+      parameters:
+      - name: family_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: owner_user_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: X-Access-Reason
+        in: header
+        description: Required for non-owner access.
+        schema:
+          type: string
+          enum: [FAMILY_CHECK_IN, FOLLOW_UP]
+      responses:
+        '200':
+          description: Authorized summary, or null if none is available.
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [family_id, owner_user_id, summary_status, summary]
+                properties:
+                  family_id: {type: string, format: uuid}
+                  owner_user_id: {type: string, format: uuid}
+                  summary_status: {type: string, enum: [READY, NOT_REQUESTED]}
+                  summary: {type: [string, 'null'], maxLength: 1000}
+        '403':
+          description: Permission or consent required
+        '422':
+          description: Invalid or missing access reason for a non-owner
   /conversations/{conversation_id}/end:
     parameters:
     - $ref: '#/components/parameters/ConversationId'
@@ -1805,6 +1846,17 @@ paths:
         required: true
         schema:
           type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                paused:
+                  type: boolean
+                  default: true
+                  description: False clears the current pause for the elder owner.
       responses:
         '200':
           description: Current setting; family and role checked, only owner confirms or pauses. Default disabled. No delivery

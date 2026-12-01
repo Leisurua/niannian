@@ -15,10 +15,10 @@ from app.platform.errors import AppError
 from app.platform.identifiers import utcnow, uuid7
 
 DEMO_USERS = {
-    "demo-elder": (UUID("01920000-0000-7000-8000-000000000001"), "演示老人"),
-    "demo-child": (UUID("01920000-0000-7000-8000-000000000002"), "演示子女"),
-    "demo-caregiver": (UUID("01920000-0000-7000-8000-000000000025"), "演示照护人"),
-    "demo-other": (UUID("01920000-0000-7000-8000-000000000026"), "演示另一家庭成员"),
+    "demo-elder": (UUID("01920000-0000-7000-8000-000000000001"), "体验长辈"),
+    "demo-child": (UUID("01920000-0000-7000-8000-000000000002"), "体验家人"),
+    "demo-caregiver": (UUID("01920000-0000-7000-8000-000000000025"), "体验照护人"),
+    "demo-other": (UUID("01920000-0000-7000-8000-000000000026"), "体验家庭成员"),
 }
 
 
@@ -136,7 +136,7 @@ async def login(db: AsyncSession, body, settings: Settings, request_id: str) -> 
         return await login_response(db, user, body.device, settings, request_id, "PASSWORD_LOGIN")
 
     if settings.provider_mode != "mock" or credential.type != "DEMO" or credential.identifier not in DEMO_USERS:
-        raise AppError("AUTH_INVALID_CREDENTIALS", "仅支持虚构 DEMO 账户，请检查演示配置。", 401)
+        raise AppError("AUTH_INVALID_CREDENTIALS", "当前服务仅支持体验账号。", 401)
     user_id, name = DEMO_USERS[credential.identifier]
     await db.execute(insert(User).values(id=user_id, display_name=name).on_conflict_do_nothing(index_elements=[User.id]))
     return await login_response(db, await active_user(db, user_id), body.device, settings, request_id, "DEMO_LOGIN")

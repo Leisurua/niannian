@@ -58,6 +58,7 @@ class ConversationToolsModel(private val gateway: ConversationToolsGateway, priv
             cap = value.getInt("daily_cap"), confirmed = value.getBoolean("confirmed"),
             paused = if (value.isNull("paused_on")) "" else value.getString("paused_on"), loaded = true)
     }
+    fun refreshPreferences() { if (current.value.summary.isBlank()) refresh() }
     fun refresh() = action { val stamp = generation; val result = gateway.call(path()); if (stamp == generation) apply(result) }
     fun propose(zone: String, start: String, end: String, quietStart: String, quietEnd: String, cap: String) = action {
         val stamp = generation
@@ -72,10 +73,21 @@ class ConversationToolsModel(private val gateway: ConversationToolsGateway, priv
         val result = gateway.call(path() + "/confirm", "POST", JSONObject().put("version", current.value.version))
         if (stamp == generation) apply(result)
     }
-    fun pause() = action {
+    fun pause() = setPaused(true)
+
+    fun setPaused(paused: Boolean) = action {
         val stamp = generation
-        val result = gateway.call(path() + "/pause-today", "POST", JSONObject())
-        if (stamp == generation) { apply(result); current.value = current.value.copy(message = "今天已减少主动互动，必要提醒和紧急联系仍可用。") }
+        val result = gateway.call(path() + "/pause-today", "POST", JSONObject().apply {
+            if (!paused) put("paused", false)
+        })
+        if (stamp == generation) {
+            apply(result)
+            val applied = current.value.paused.isNotBlank()
+            current.value = current.value.copy(message = when {
+                applied -> "今天已减少主动互动，必要提醒和紧急联系仍可用。"
+                else -> "已恢复按已确认的时段主动陪伴。"
+            })
+        }
     }
     fun summary(id: String, reason: String?, request: Boolean = false) = action {
         require(UUID.fromString(id).toString() == id)
@@ -83,11 +95,23 @@ class ConversationToolsModel(private val gateway: ConversationToolsGateway, priv
         val stamp = generation
         if (request) gateway.call("/v1/conversations/$id/summary", "POST", reason = reason)
         val result = gateway.call("/v1/conversations/$id", reason = reason)
+        showSummary(stamp, result)
+    }
+    fun summary(reason: String) = action {
+        require(reason in listOf("FAMILY_CHECK_IN", "FOLLOW_UP"))
+        val stamp = generation
+        val (family, owner) = current.value
+        val result = gateway.call("/v1/families/$family/members/$owner/latest-conversation-summary", reason = reason)
+        showSummary(stamp, result)
+    }
+    fun dismissSummary() { expiry?.cancel(); current.value = current.value.copy(summary = "") }
+
+    private fun showSummary(stamp: Int, result: JSONObject) {
+        if (stamp != generation) return
         require(result.getString("family_id") == current.value.family && result.getString("owner_user_id") == current.value.owner)
-        if (stamp != generation) return@action
         val content = if (result.optString("summary_status") == "READY" && !result.isNull("summary")) result.optString("summary") else ""
         require(content.length <= 1000)
-        current.value = current.value.copy(summary = content, message = if (content.isEmpty()) "这次还没有可回顾的摘要；可能正在生成、已过期或尚未授权。" else "这是本次会话的固定主题回顾。访问已记录；不会展示逐字稿。")
+        current.value = current.value.copy(summary = content, message = if (content.isEmpty()) "这次还没有可回顾的摘要；可能正在生成、已过期或尚未授权。" else "这是脱敏的固定主题回顾。访问已记录；不会展示逐字稿。")
         expiry?.cancel()
         expiry = tasks.launch { delay(5000); if (stamp == generation) current.value = current.value.copy(summary = "",
             message = "摘要已隐藏。再次查看会重新检查当前授权并记录访问。") }

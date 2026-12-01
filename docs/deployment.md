@@ -4,7 +4,7 @@
 
 升级 API/worker 前，在 `backend/` 运行 `python -m alembic upgrade head`，随后重启二者。当前迁移版本见 [数据库说明](database.md)。账户接口与凭证找回方式见 [OpenAPI](openapi.yaml)。
 
-Android 在「家庭与授权设置 → 本人数据管理」，Windows 在老人端侧栏或子女端「连接与登录」打开同名入口。本人登录后选择 ZIP 保存位置，界面显示生成和下载状态。删除前先保存独立查询凭证，再确认删除；提交后本机清除登录与私有缓存。退出或重启后，仍可在同一入口打开保存的 JSON 凭证并核对原服务器，查询服务端清理、备份及各供应商状态。导出 ZIP 和查询凭证由本人保管，请保存到只有本人可访问的位置。
+Android 在老人端「我的」或家属端「家庭」打开「数据与注销」。Windows 在老人端侧栏或子女端「连接与登录」打开「本人数据管理 / 删除回执」。本人登录后选择 ZIP 保存位置，界面显示生成和下载状态。删除前先保存独立查询凭证，再确认删除；提交后本机清除登录与私有缓存。退出后可在欢迎页从「查询账户删除进度」打开保存的 JSON 凭证并核对原服务器，查询服务端清理、备份及各供应商状态。导出 ZIP 和查询凭证由本人保管，请保存到只有本人可访问的位置。
 
 Android 删除确认时可开启「完成后通知这台设备」，也可打开原有凭证后选择「完成后提醒我」。念念前台约每分钟检查一次。退出登录、离开界面或重启设备后，由 Android 在有网时安排后台检查，周期设为 15 分钟，系统可能延迟。全部核验后，有通知权限时发系统通知，打开念念也会显示完成提示。Windows 在运行期间和下次启动时自动检查已登记的凭证，全部核验后弹窗。请保留凭证文件，移动文件后可重新打开并选择「完成后提醒我」。
 
@@ -87,6 +87,8 @@ LLM_TIMEOUT_SECONDS=20
 
 Linux Compose 从忽略提交的 `infra/linux/.env` 读取同一组 LLM 配置。保存后执行当前部署模式对应的部署脚本，使 API 和 worker 重新加载配置。
 
+自定义启动器设置的环境变量优先于 `.env`。若已配置 DeepSeek 但连接后仍显示 Mock，请检查启动器是否写死 `LLM_PROVIDER=mock`，移除该覆盖后重启 API 和 worker。
+
 Android 老人端用个人账号登录并加入家庭，点击“开始聊天”，输入文字后发送。连接后的聊天卡片显示“AI 对话”或“Mock 演示”；成功回复后可继续第二轮，停止会取消等待，失败可重新编辑上一条。断线不会自动重发，重连后需重新说明话题；回顾仍需单独授权。
 
 含 Vosk 中文模型的老人端在本机转写，普通包使用设备的中文识别服务。回复使用系统 TTS，无须配置后端 ASR/TTS 密钥。在“用于我与念念的交流”中允许语音处理，再点“点击说话”并允许麦克风。看到“您说，我在听”后开始说话，说完等自动识别或点“说完了”，转写自动提交现有 LLM，回复显示并朗读。“停止”取消当前识别、请求或播放。“打断并说话”停播后开始新输入。支持“再说一遍”“说慢一点”“关闭朗读”，音量使用手机音量键。识别、朗读或权限不可用时保留文字入口，数据边界见 [安全说明](security.md)。真机收音、扬声器输出和设备引擎兼容性尚待验证。
@@ -160,9 +162,9 @@ AVATAR_IMAGE_TIMEOUT=300
 AVATAR_RENDER_TIMEOUT=300
 ```
 
-当前选用 `doubao-seedream-5-0-pro-260628`，调用 `/images/generations`，上传照片为 Base64 Data URI，固定请求正方形 `2048x2048`、PNG、`response_format=b64_json`，后续仍由服务端抠图和整理到 THA3 布局。参数见 [Seedream 5.0 pro 官方说明](https://docs.volcengine.com/docs/ark/seedream-5-0-pro?lang=zh)。本地未填密钥时保持 `AVATAR_GENERATION_ENABLED=false`；填入方舟 API Key 后改为 true，并重启 API 和两个 worker。不要复用聊天 LLM 的密钥，也不要把密钥发到聊天中。
+当前选用 `doubao-seedream-5-0-pro-260628`，调用 `/images/generations`，上传照片为 Base64 Data URI，请求正方形 `1024x1024` JPEG、`response_format=b64_json`。服务端抠图后整理为 THA3 输入，保留透明背景。任务保留内容审核、访问权限、配额、供应商异常及连接中断的错误码；不保存供应商返回的原始错误文本。参数见 [Seedream 5.0 pro 官方说明](https://docs.volcengine.com/docs/ark/seedream-5-0-pro?lang=zh)。本地未填密钥时保持 `AVATAR_GENERATION_ENABLED=false`；填入方舟 API Key 后改为 true，并重启相关服务。不要复用聊天 LLM 的密钥，也不要把密钥发到聊天中。
 
-2026-10-27 已用[公开 Grace Hopper 肖像](https://commons.wikimedia.org/wiki/File:Grace_Hopper.jpg)完成一次真实豆包图生图（约 85 秒），再抠图并以 GPU THA3 生成四态包；原图为 James S. Davis 摄、美国海军公开作品，结果为 AI 改编测试素材，不随 APK 分发。写实老人动漫脸使用 OpenCV 自带正面检测作为动漫检测未命中时的回退，不额外下载模型；仍拒绝多人或无脸图片。Android 真机上传、选择器返回和确认启用尚待联测。
+2026-10-27 已用[公开 Grace Hopper 肖像](https://commons.wikimedia.org/wiki/File:Grace_Hopper.jpg)完成一次真实豆包图生图（约 85 秒），再抠图并以 GPU THA3 生成四态包；原图为 James S. Davis 摄、美国海军公开作品，结果为 AI 改编测试素材，不随 APK 分发。动漫检测未找到人脸时，回退到 OpenCV 正面检测和局部对比度校正。可把 [OpenCV 的 YuNet 权重](https://huggingface.co/opencv/opencv_zoo/blob/d4938dfc9d4ec5d098bfa33e98b3f3345a236586/models/face_detection_yunet/face_detection_yunet_2023mar.onnx)下载到同一 `preprocess/` 目录，文件名为 `face_detection_yunet_2023mar.onnx`，SHA-256 为 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`。YuNet 在前面的检测均无结果时本机运行。多人、无脸、定位和抠图失败使用不同错误码。Android 真机上传、选择器返回和确认启用尚待联测。
 
 API 和两个 worker 使用相同数据库、私有存储、签名密钥和图像配置。还需将 `.env.example` 中五个路径项设为 GPU 主机的绝对路径，分别指向 `venv/Scripts/python.exe`、`upstream/`、`models/separable_float/`、`preprocess/lbpcascade_animeface.xml`、`preprocess/`。u2netp 支持位于该目录下的 `u2netp.onnx` 或 `models/u2netp/u2netp.onnx`。保存后重启 API/worker，并执行迁移。
 
@@ -172,7 +174,17 @@ python -m app.worker.main --serve          # 普通任务与文件清理
 python -m app.worker.main --avatar --serve # 单 GPU 顺序处理照片任务
 ```
 
-GPU worker 使用同一份后端源码与业务规则，通过配置的独立 Python 执行抠图和推理。Linux 可在 GPU 主机安装同一环境，将 Python 路径改为 `venv/bin/python`；现有普通 API/worker 容器不含 CUDA，不能直接充当 GPU worker。没有运行 `--avatar` 时制作任务保持等待。生成请求不自动重试，处理失败后由本人取消并重选；未确认任务 24 小时到期。服务端清理和外部副本边界见 [安全说明](security.md#tha3-本机形象)。
+GPU worker 使用同一份后端源码与业务规则，通过配置的独立 Python 执行抠图和推理。Linux 的 Python 路径改为 `venv/bin/python`。如果 API 主机和 GPU 主机分离，在 API 主机设置 `AVATAR_WORKER_EXTERNAL=true`，并让两台主机使用相同的图像供应商、URL 和模型。图像 API 密钥和渲染路径只配在运行 `--avatar` 的 GPU 主机上。GPU 主机可以通过仅监听回环地址的 SSH 隧道访问云端私有数据库和存储，手机仍通过原 HTTPS 地址连接。没有运行 `--avatar` 时制作任务保持等待。生成请求不自动重试，处理失败后由本人取消并重选；未确认任务 24 小时到期。服务端清理和外部副本边界见 [安全说明](security.md#tha3-本机形象)。
+
+Windows GPU 主机可通过 [渲染启动脚本](../infra/windows/start-avatar-worker.ps1) 将云端私有 PostgreSQL 和对象存储转发至本机回环地址。脚本使用已验证的 SSH 主机密钥，在隧道断开时重连。启动前在渲染进程环境中配置 `DATABASE_URL` 和 `S3_ENDPOINT` 指向本机转发端口，保留相应的凭据和上面的图像渲染配置。SSH 私钥和凭据由主机管理。
+
+```powershell
+.\infra\windows\start-avatar-worker.ps1 -SshTarget 'renderer@example.com' `
+    -IdentityFile $identityPath -KnownHostsFile $knownHostsPath `
+    -PythonPath $workerPython -BackendDirectory .\backend -LogDirectory $logDirectory
+```
+
+默认将本机 `25432`、`29000` 分别转发到云端回环的 `5432`、`9000`。可按实际端口设置 `-RemoteDatabasePort` 和 `-RemoteStoragePort`，本机端口有冲突时也可覆盖本机默认值。将预载入配置的启动入口交给 Windows 计划任务，在登录时启动，并设置每五分钟无限重复、错过运行时尽快启动和运行中忽略新实例。主机关机、休眠或无法连网期间，新制作请求在云端排队。
 
 准备一张 512×512 的透明背景 RGBA PNG 动漫立绘；角色正面直立，头部按上游规范位于图片上半部中央的 128×128 区域，手不要遮挡脸部。脚本检查尺寸与透明背景，但不能自动判断立绘布局或人物还原质量。使用自己的立绘生成新角色包：
 
@@ -196,21 +208,23 @@ THA3 代码为 MIT，模型权重为 CC BY 4.0；上游示例角色有各自许�
 
 ## Android
 
-老人端点击首页柿子形象可自动连接并请求说话，也可在聊天页点击形象。界面显示“念念 AI 陪伴”和待机、听您说话、思考中、正在朗读。语音用法、求助和数据处理说明可从聊天页标题旁的「使用与隐私说明」打开。设备实际开始播音后才动嘴，待播时也可点停止。真机验收覆盖慢语停顿、电视背景音和首包前停止。用同一普通中文声音对比 `1.0` 倍与 `0.9` 倍朗读，听感和关键信息复述均改善后再调整默认语速。
+Debug 安装包在欢迎页连续点击版本号五次，可设置调试服务地址或选择 USB 隧道。真机 USB 联调先运行 `adb reverse tcp:8000 tcp:8000`，再选 `127.0.0.1:8000`。演示账号需要连接启用了 Demo 认证的服务。Release 安装包使用构建时配置的 HTTPS 地址。
+
+老人端从「今日」进入「聊聊」。可在聊天页点击麦克风说话，或切换键盘输入。语音用法、求助和数据处理说明可从聊天页的「使用说明」打开。设备实际开始播音后才动嘴，待播时也可点停止。真机验收覆盖慢语停顿、电视背景音和首包前停止。用同一普通中文声音对比 `1.0` 倍与 `0.9` 倍朗读，听感和关键信息复述均改善后再调整默认语速。
 
 家属端在“家人关注事件”中确认关注、人工记录已联系、标记误报或解决。误报可以直接关闭待确认事件；解决需先确认关注。详情展示处理时间线，误报/解决立即取消待发通知，已发布记录保留至原期限。当前家庭创建者或同时有 `SIGNAL_READ`、`SIGNAL_WRITE` 的子女、照护人、紧急联系人可以处理，仍需长辈的 `NOTIFICATION_TO_FAMILY` 授权，身体不适另需 `HEALTH_MEDICATION`。
 
-家属首页点击“开启本机后台通知”，Android 13 及以上需允许系统通知，并在对应长辈的通知偏好保留“应用内”。应用使用系统 JobScheduler 持久任务，关闭界面或进程回收后仍可联网补拉；重启手机后任务由系统恢复，登录凭证继续加密保存。前台每 30 秒同步，后台任务最短周期 15 分钟，实际执行会受 Doze、网络和厂商省电策略影响，不能作为即时或紧急送达保证，参见 [Android 调度接口](https://developer.android.com/reference/android/app/job/JobInfo.Builder#setPeriodic(long))。系统“强行停止”后需重新打开应用；禁用本机通知或退出登录会取消任务及通知。此功能无需 ntfy 或 Twilio 配置。
+家属端从「家庭 → 后台通知设置」开启本机通知，Android 13 及以上需允许系统通知，并在对应长辈的通知偏好保留“应用内”。应用使用系统 JobScheduler 持久任务，关闭界面或进程回收后仍可联网补拉；重启手机后任务由系统恢复，登录凭证继续加密保存。前台每 30 秒同步，后台任务最短周期 15 分钟，实际执行会受 Doze、网络和厂商省电策略影响，不能作为即时或紧急送达保证，参见 [Android 调度接口](https://developer.android.com/reference/android/app/job/JobInfo.Builder#setPeriodic(long))。系统“强行停止”后需重新打开应用；禁用本机通知或退出登录会取消任务及通知。此功能无需 ntfy 或 Twilio 配置。
 
 通知栏仅显示通用 AI 提示，关注识别方式按各事件标注为规则、语义线索或 Mock。点击可冷启动或复用家属界面，先核对接收账号并经 API 重新验证授权，再直接进入对应事件处理；读取只标记已读，处理必须由家属明确提交。断网、撤权、渠道关闭、免打扰或事件已处理时，下次同步会移除旧提示，已知旧提示不会反复响铃。老人首页“家人的处理进度”在前台每 30 秒同步本人事件状态，点击可查看谁在何时确认关注、人工记录联系、误报或解决；处理记录由家属人工提交。部署时先执行迁移，再升级 API、worker 和两个 APK。主动求助接口接受屏幕按钮、明确语音和 [BLE 实体按钮](#esp32-c3-实体求助按钮) 来源。
 
 老人端首页“请家人尽快联系我”调用 `POST /v1/signal-events/help-requests`，复用同一通知/处理状态。请求按幂等键只创建一次；老人能看到待通知、家人已确认、已联系、已解决、误报或通知失败。按钮不会自动呼叫急救服务；无已授权接收人或所有通知渠道失败时保留明确失败原因，并提示改用电话或当面联系。
 
-双方在家庭设置的“我的联系方式与紧急联系”登记本人号码（E.164，如带 +86 国家区号），可单独允许号码分享、登记为紧急联系人或删除。号码加密保存；退出/移除成员时删除。长辈可在此处逐人授予或撤回关注通知、健康信息授权。管理员可邀请紧急联系人并授予处理权限。事件中的拨号、短信入口使用获准分享的号码。拨号前重新核对事件及联系人，打开系统电话后由用户确认拨打。返回念念后可选择「已接通」「未接通」「未拨打」或「无法确认」，最近一次结果在对应事件中回显。系统拨号接口不返回通话结果，本机记录由用户确认，家属联系进度仍由家属另行提交。 [Android 系统拨号接口](https://developer.android.com/reference/android/content/Intent#ACTION_DIAL)号码为本人声明，尚未做运营商验证。
+双方在家庭设置的“我的联系方式与紧急联系”登记本人号码（E.164，如带 +86 国家区号），可单独允许号码分享、登记为紧急联系人或删除。号码加密保存；退出/移除成员时删除。长辈可在此处逐人授予或撤回关注通知、健康信息授权。管理员可邀请紧急联系人并授予处理权限。事件中的拨号、短信入口使用获准分享的号码。拨号前重新核对事件及联系人，打开系统电话后由用户确认拨打。返回念念后可选择「已接通」「未接通」「未拨打」或「无法确认」，最近一次结果在对应事件中回显。系统拨号接口不返回通话结果，本机记录由用户确认，家属联系进度仍由家属另行提交。 号码为本人声明，尚未做运营商验证。 [Android 系统拨号接口](https://developer.android.com/reference/android/content/Intent#ACTION_DIAL)
 
 ### 专用平板 kiosk
 
-老人端默认按普通应用运行。仅在专用平板，由维护人员在 Android 允许配置设备所有者的状态下安装 APK，使用已授权的 ADB 连接进行配置。以下使用 Demo 应用包名。保留维护终端连接，然后在老人端「家庭与授权设置 → 专用平板模式」确认启用。
+老人端默认按普通应用运行。仅在专用平板，由维护人员在 Android 允许配置设备所有者的状态下安装 APK，使用已授权的 ADB 连接进行配置。以下使用 Demo 应用包名。保留维护终端连接，然后在老人端「我的 → 设备与免手持设置 → 专用平板模式」确认启用。
 
 ```sh
 adb shell dpm set-device-owner org.example.niannian.elder.demo/org.example.niannian.elder.TabletAdminReceiver
@@ -248,7 +262,7 @@ pio device monitor -b 115200
 
 电池测量适用于带独立保护、充电和稳压模块的 4.2 V 单节锂电池。将电池正极通过 100 kΩ 电阻接到 GPIO0，再由 GPIO0 经 100 kΩ 电阻接电池负极和开发板共地。在 GPIO0 与 GND 之间接 100 nF 电容以稳定采样。电池经稳压模块给开发板供电，GPIO0 仅用作分压采样。仅用 USB 供电演示时，将 GPIO0 经分压下臂接地，界面显示电量不可用。 [ESP32-C3 ADC 说明](https://docs.espressif.com/projects/esp-idf/en/v4.4/esp32c3/api-reference/peripherals/adc.html)
 
-在未连接时长按大按键 4 秒打开 60 秒配对窗口。Android 12 或更新版本上，先登录并选择家庭，再在老人端「家庭与授权设置 → 蓝牙求助按钮」搜索。选择与串口地址尾号一致的按钮，并在系统对话框输入串口显示的一次配对码。建议在启用 kiosk 前完成配对。固件仅接受当前通过配对授权的平板。更换平板时，先关闭旧平板的按钮连接，再重新开启物理配对窗口。Android 应用绑定与老人账号、家庭关联。
+在未连接时长按大按键 4 秒打开 60 秒配对窗口。Android 12 或更新版本上，先登录并选择家庭，再在老人端「我的 → 设备与免手持设置 → 蓝牙求助按钮」搜索。选择与串口地址尾号一致的按钮，并在系统对话框输入串口显示的一次配对码。建议在启用 kiosk 前完成配对。固件仅接受当前通过配对授权的平板。更换平板时，先关闭旧平板的按钮连接，再重新开启物理配对窗口。Android 应用绑定与老人账号、家庭关联。
 
 服务 UUID 为 `a969ba54-806f-4d1b-b763-640c13563949`，事件特征为 `a969ba55-806f-4d1b-b763-640c13563949`。特征经配对认证后发送 GATT indication，载荷为一个协议版本字节 `01` 后接 16 字节大端 UUID v4。Android 以前台连接接收事件，以该 UUID 作为现有求助接口的幂等键。断连会尝试重连，断网时可在结果提示中用同一请求重试。同一服务的电量特征 `a969ba56-806f-4d1b-b763-640c13563949` 可在认证配对后读取。固件每 10 秒更新估算值，单字节 0–100 表示百分比，`FF` 表示电量不可用。Android 在连上按钮后和前台连接期间每分钟读取，在设备设置显示电量，降至 20% 或以下时提醒充电。旧固件仍可求助，电量显示为不可用。求助与通知结果以服务端记录为准。
 
@@ -307,6 +321,8 @@ Android 双端由构建配置使用同一个账号服务，登录页只填写账
 在独立的服务端数据库和私有存储上按 [Linux HTTPS 部署](#linux-服务端)配置两端都可访问的 HTTPS 域名。在 `infra/linux/.env` 设置 `APP_ENV=dev`、`DEMO_DATA=false`、`AUTH_MODE=password`，再运行 `deploy-tls.sh`。当前个人账号使用账号名和密码，尚未提供自助找回。
 
 在 `android/` 运行 `gradlew.bat -PniannianApiOrigin=https://你的服务域名 :app-elder:assembleDevRelease :app-family:assembleDevRelease`，按发布渠道要求签名后分发。跨网络配对时，两端安装包都必须配置同一个可访问的 HTTPS 服务。
+
+局域网调试可使用 `gradlew.bat -PniannianDebugApiOrigin=http://192.168.1.20:8000 :app-elder:assembleDemoDebug :app-family:assembleDemoDebug`，把示例地址替换为手机可访问的服务地址，并使用虚构测试账号。Debug 包的 HTTP 连接仅允许回环和私有 IPv4，服务地址在构建时指定。通过 USB 调试时可用 `adb reverse tcp:8000 tcp:8000` 和默认的 `http://127.0.0.1:8000`。
 
 长辈端按下一条未提示提醒（含稍后提醒）、免打扰结束或缓存到期时间注册本机闹钟，不进行每分钟后台轮询。当前使用非精确闹钟，Android/OEM 省电和频率限制仍可能造成延迟，不保证准点送达。实机需开启此应用的系统通知并允许后台运行；禁止后台运行时，MIUI 等系统可直接阻止闹钟。服务端生成执行记录不代表手机已收到通知。
 
@@ -415,12 +431,14 @@ docker compose --env-file infra/linux/.env -f infra/linux/docker-compose.yml dow
 
 ## 家人音色联调
 
-Android 家属端在「守护」首页或底部「家庭设置」打开「家人声音 · 音色克隆」。老人端登录并加入家庭后，在底部「聊聊」打开「选择／试听家人声音」。如果页面提示当前服务未开启，检查手机连接的后端环境和音色配置。
+Android 家属端在「家庭 → 家人声音与陪伴形象 → 家人声音」录入、试听和管理音色。老人端在「我的 → 陪伴形象与声音 → 管理我的声音」处理本人的录音、授权、试听发布和撤回，也可在「聊聊」打开「陪伴声音」试听和选择家人音色。Windows 老人端在对话窗口的「管理我的声音」页处理本人录音。若页面提示服务未开启，检查设备连接的后端环境与音色配置。
 
 没有配置百炼凭据时，在项目根目录的本机终端运行 `.\.venv\Scripts\python.exe scripts/configure_family_voice.py`，按提示输入北京地域业务空间 ID 和 API Key（隐藏输入）。脚本先查询音色列表验证鉴权，成功后才保存本机 `.env` 并开启 FAMILY_VOICE_ENABLED；失败不修改配置。`--check` 仅检查已有配置。不要通过聊天、命令行参数或 Git 提交密钥。配置后以 APP_ENV=dev 重启 API 和普通 worker。此检查只验证音色管理鉴权，不代表合成模型权限与真实音色效果已通过验收。获取凭据见[百炼官方说明](https://help.aliyun.com/zh/model-studio/get-api-key/)。
 
-沿用 API、普通 worker、PostgreSQL 和私有 S3 存储；升级前执行 Alembic 迁移。设置 APP_ENV=dev、FAMILY_VOICE_ENABLED=true、FAMILY_VOICE_WORKSPACE_ID（百炼北京业务空间）和 FAMILY_VOICE_API_KEY。模型固定 cosyvoice-v3.5-flash，客户端不配置密钥。修改业务空间不能继续使用旧空间的音色，需使用原配置清理后重新制作。未配置时录入入口明确提示制作不可用。
+沿用 API、普通 worker、PostgreSQL 和私有 S3 存储。部署前执行 Alembic 迁移。在实际运行环境设置 `APP_ENV=dev`、`FAMILY_VOICE_ENABLED=true`、`FAMILY_VOICE_WORKSPACE_ID`（百炼北京业务空间）和 `FAMILY_VOICE_API_KEY`。使用 Linux Compose 时写入服务器的 `infra/linux/.env`，重新运行部署脚本，API 和 worker 会收到相同配置。客户端不配置密钥，模型固定 `cosyvoice-v3.5-flash`。换业务空间前，先使用原空间配置撤回并清理旧音色，再重新制作。
+
+自定义启动脚本设置的环境变量优先于 `.env`。如果 `.env` 已开启音色服务，手机仍提示未配置，请检查启动脚本是否覆盖了 `FAMILY_VOICE_ENABLED`，并用实际启动配置核对 API 和 worker 后再重试原录音。
 
 家属双端录制 24 kHz、16-bit 单声道 WAV（10—60 秒，建议 15—20 秒），本人批准后由普通 worker 制作；READY 后本人试听并启用。老人同意云端文本处理且已有 VOICE 自授权后选择使用。Android 沿用当前会话的识别路径；Windows 本次使用文字输入，sounddevice 负责录放音、websockets 负责会话连接，系统普通声音不可用则保留文字。Windows 使用 requirements/pyproject 中声明的依赖后重新打包，验证 PortAudio DLL 随包提供。
 
-至少两位知情测试者完成录入、代录确认、试听启用、双端选择、打断和撤回后，才能记录真实音色闭环验收通过。没有获准样本或未开通模型时，只报告代码与模拟适配器测试结果，不报告真实复刻验收成功。
+百炼公开示例可用于验证音色创建、合成与删除。真实家庭场景验收由两位知情测试者在目标设备完成录入、代录确认、试听启用、双端选择、打断和撤回。

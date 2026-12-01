@@ -1,10 +1,7 @@
 package org.example.niannian.feature.game
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,8 +15,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -29,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import org.example.niannian.feature.conversation.AndroidConversationVoice
+import org.example.niannian.ui.*
 import org.example.niannian.shared.R
 import kotlin.coroutines.resume
 
@@ -39,8 +35,7 @@ internal fun MatchGamePanel(scale: Float, voiceAllowed: Boolean, onClose: () -> 
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
-    var round by remember { mutableStateOf<MatchRound?>(null) }
-    var confirmExit by remember { mutableStateOf(false) }
+    var round by remember { mutableStateOf(MatchRound.start()) }
     var speechJob by remember { mutableStateOf<Job?>(null) }
     var speaking by remember { mutableStateOf(false) }
     var speechError by remember { mutableStateOf(false) }
@@ -75,18 +70,6 @@ internal fun MatchGamePanel(scale: Float, voiceAllowed: Boolean, onClose: () -> 
         }
     }
 
-    fun start() {
-        if (round?.question != null) return
-        round = MatchRound.start()
-        speechError = false
-        speak()
-    }
-
-    fun requestExit() {
-        stopSpeech()
-        if (round?.question != null) confirmExit = true else onClose()
-    }
-
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) stopSpeech()
@@ -101,100 +84,52 @@ internal fun MatchGamePanel(scale: Float, voiceAllowed: Boolean, onClose: () -> 
         if (!voiceAllowed) stopSpeech()
     }
 
-    Dialog(onDismissRequest = ::requestExit, properties = DialogProperties(
-        usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
-        dismissOnBackPress = false, dismissOnClickOutside = false)) {
-        BackHandler(enabled = !confirmExit, onBack = ::requestExit)
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.safeDrawingPadding().padding(16.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("找相同", Modifier.weight(1f), fontSize = (26 * scale).sp)
-                    TextButton(onClick = ::requestExit, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (round?.question == null) "回首页" else "退出", fontSize = (18 * scale).sp)
-                    }
-                }
-                val current = round
-                val question = current?.question
-                if (question != null) {
-                    Card(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-                        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text("第 ${current.index + 1} / ${current.questions.size} 题", fontSize = (18 * scale).sp)
-                                Text("要找的是", fontSize = (20 * scale).sp)
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) { ItemPicture(question.target, scale) }
-                        }
-                    }
-                }
-                val scroll = key(current?.index) { rememberScrollState() }
-                Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    when {
-                        current == null -> {
-                            Text(INSTRUCTION, fontSize = (22 * scale).sp)
-                            Text("一局 5 题，慢慢玩。仅用于陪伴和认知活跃，不用于诊断。", fontSize = (18 * scale).sp)
-                            GameButton("开始", scale, onClick = ::start)
-                        }
-                        question == null -> {
-                            Text("完成 ${current.questions.size} 题，共点选 ${current.attempts} 次",
-                                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, fontSize = (24 * scale).sp)
-                            GameButton("再玩一局", scale, onClick = ::start)
-                            OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                                Text("回首页", fontSize = (20 * scale).sp)
-                            }
-                        }
-                        else -> {
-                            Text(INSTRUCTION, fontSize = (20 * scale).sp)
-                            OutlinedButton(onClick = ::speak, enabled = voiceAllowed && !speaking,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                                Text(if (speaking) "正在朗读" else "再听一遍", fontSize = (18 * scale).sp)
-                            }
-                            if (!voiceAllowed || speechError) {
-                                Text("暂时无法朗读，可以看文字继续。", fontSize = (17 * scale).sp)
-                            }
-                            ChoiceButtons(question, scale, enabled = !current.solved) { item ->
-                                if (round?.question == question) round = round?.choose(item)
-                            }
-                            Text(when (current.feedback) {
-                                MatchFeedback.FOUND -> "找到了"
-                                MatchFeedback.TRY_AGAIN -> "再看看上面的图"
-                                null -> "请选择一张图"
-                            }, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, fontSize = (22 * scale).sp)
-                            if (current.solved) {
-                                GameButton(if (current.index == current.questions.lastIndex) "看结果" else "下一题", scale) {
-                                    stopSpeech()
-                                    speechError = false
-                                    round = round?.advance()
-                                }
-                            }
-                        }
-                    }
+    NianNianBottomSheet("看图找一样", onClose) {
+        StatusTag("轻松一刻", Persimmon50, Persimmon700)
+        val question = round.question
+        if (question == null) {
+            Text("找完啦", style = MaterialTheme.typography.titleLarge)
+            Text("完成 ${round.questions.size} 题，共点选 ${round.attempts} 次",
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            NianNianPrimaryButton("再玩一局") {
+                round = MatchRound.start()
+                speechError = false
+            }
+        } else {
+            Text(INSTRUCTION, style = MaterialTheme.typography.titleLarge)
+            Caption("第 ${round.index + 1} / ${round.questions.size} 题")
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp), color = Persimmon50) {
+                    Column(Modifier.padding(horizontal = 38.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) { ItemPicture(question.target, scale) }
                 }
             }
+            ChoiceButtons(question, scale, enabled = !round.solved) { item ->
+                if (round.question == question) round = round.choose(item)
+            }
+            Text(when (round.feedback) {
+                MatchFeedback.FOUND -> "找对啦！"
+                MatchFeedback.TRY_AGAIN -> "再看看上面的图，慢慢找。"
+                null -> "请选择一张图"
+            }, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = Sage700)
+            if (round.solved) {
+                NianNianPrimaryButton(if (round.index == round.questions.lastIndex) "看结果" else "下一题") {
+                    stopSpeech()
+                    speechError = false
+                    round = round.advance()
+                }
+            } else if (voiceAllowed) {
+                SoftButton(if (speaking) "正在朗读" else "听一下怎么玩", enabled = !speaking, onClick = ::speak)
+            }
+            if (speechError) Caption("暂时无法朗读，可以继续看文字。")
         }
-    }
-
-    if (confirmExit) {
-        AlertDialog(onDismissRequest = { confirmExit = false },
-            title = { Text("退出这一局？", fontSize = (22 * scale).sp) },
-            text = { Text("退出后，本局进度会清空。", fontSize = (18 * scale).sp) },
-            confirmButton = { TextButton(onClick = onClose) { Text("退出本局", fontSize = (18 * scale).sp) } },
-            dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("继续玩", fontSize = (18 * scale).sp) } })
-    }
-}
-
-@Composable
-private fun GameButton(label: String, scale: Float, onClick: () -> Unit) {
-    Button(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-        Text(label, fontSize = (20 * scale).sp)
     }
 }
 
 @Composable
 private fun ChoiceButtons(question: MatchQuestion, scale: Float, enabled: Boolean, onChoose: (MatchItem) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val showRow = maxWidth >= 324.dp && LocalDensity.current.fontScale * scale <= 1.3f
+        val showRow = maxWidth >= 270.dp && LocalDensity.current.fontScale * scale <= 1.3f
         if (showRow) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 question.choices.forEach { item -> ChoiceButton(item, scale, enabled, Modifier.weight(1f), onChoose) }
@@ -209,9 +144,11 @@ private fun ChoiceButtons(question: MatchQuestion, scale: Float, enabled: Boolea
 
 @Composable
 private fun ChoiceButton(item: MatchItem, scale: Float, enabled: Boolean, modifier: Modifier, onChoose: (MatchItem) -> Unit) {
-    OutlinedButton(onClick = { onChoose(item) }, enabled = enabled, modifier = modifier.heightIn(min = 96.dp),
-        contentPadding = PaddingValues(8.dp)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) { ItemPicture(item, scale) }
+    Surface(onClick = { onChoose(item) }, enabled = enabled, modifier = modifier.heightIn(min = 96.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp), color = Paper,
+        border = androidx.compose.foundation.BorderStroke(1.dp, LineColor)) {
+        Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center) { ItemPicture(item, scale) }
     }
 }
 

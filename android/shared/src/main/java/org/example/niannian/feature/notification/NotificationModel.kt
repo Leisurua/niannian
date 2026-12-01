@@ -38,7 +38,7 @@ data class NotificationState(val family: String = "", val owner: String = "", va
     val message: String = "", val detail: String = "", val version: Long = 0,
     val inApp: Boolean = true, val push: Boolean = false, val timezone: String = "Asia/Shanghai",
     val quietStart: String = "22:00", val quietEnd: String = "08:00", val event: SignalDetail? = null,
-    val sms: Boolean = false, val phone: Boolean = false, val pushMode: String = "MOCK",
+    val sms: Boolean = false, val phone: Boolean = false, val pushMode: String = "DISABLED",
     val smsAvailable: Boolean = false, val phoneAvailable: Boolean = false)
 
 class NotificationModel(private val gateway: NotificationGateway, private val scope: CoroutineScope? = null) : ViewModel() {
@@ -64,6 +64,12 @@ class NotificationModel(private val gateway: NotificationGateway, private val sc
         if (polling?.isActive == true || current.value.owner.isBlank()) return
         resumedDialEvent = preferredEvent
         polling = tasks.launch { while (isActive) { refresh(); delay(30000) } }
+    }
+    fun restoreDialedEvent(eventId: String) {
+        val state = current.value
+        if (state.busy || state.event?.id == eventId || state.items.none { it.eventId == eventId }) return
+        resumedDialEvent = eventId
+        refresh()
     }
     private fun path() = "/v1/families/${current.value.family}/notification-preferences/${current.value.owner}"
     private fun action(failureMessage: String = "同步未完成，操作结果未确认。请刷新核对网络、当前授权和事件处理状态；暂不显示旧内容。",
@@ -111,7 +117,8 @@ class NotificationModel(private val gateway: NotificationGateway, private val sc
             if (event.getString("family_id") != family || event.getString("owner_user_id") != owner) continue
             if (elder && event.optString("type") == "EMERGENCY" && latestHelp == null) latestHelp = eventId
             val item = notices.firstOrNull { it.getString("signal_event_id") == eventId }
-            val summary = item?.getString("summary").orEmpty(); val explanation = event.getString("summary")
+            val summary = item?.getString("summary").orEmpty()
+            val explanation = event.getString("summary")
             require(summary.length <= 240 && explanation.length <= 1000)
             val status = item?.getString("status") ?: "NONE"
             require(status in listOf("SENT", "DELIVERED", "READ", "FAILED", "NONE"))
@@ -119,17 +126,17 @@ class NotificationModel(private val gateway: NotificationGateway, private val sc
                 deliveryLabel(notice)
             }
             values.add(InboxItem(item?.getString("id").orEmpty(), eventId, status,
-                item?.getString("channel").orEmpty(), summary, explanation, event.getString("status"), deliveries,
+                item?.getString("channel").orEmpty(), attentionCopy(summary), attentionCopy(explanation), event.getString("status"), deliveries,
                 event.optString("failure_code")))
         }
         if (stamp == generation) {
             if (preference != null) setting(preference)
             current.value = current.value.copy(items = values, loaded = true, message = if (elder) "已同步家人处理进度。关注提示需核实，处理记录由家人提交。" else "已同步 · 关注提示需核实，识别方式见各条提示；渠道结果以发送记录为准。",
-                pushMode = capabilities?.optString("PUSH", "DISABLED") ?: "MOCK",
+                pushMode = capabilities?.optString("PUSH", "DISABLED") ?: "DISABLED",
                 smsAvailable = capabilities?.optString("SMS") == "AVAILABLE", phoneAvailable = capabilities?.optString("PHONE") == "AVAILABLE")
             val dialed = resumedDialEvent
             resumedDialEvent = null
-            if (dialed != null && openedEvent == null && values.any { it.eventId == dialed }) openedEvent = dialed
+            if (dialed != null && values.any { it.eventId == dialed }) openedEvent = dialed
             (openedEvent ?: latestHelp)?.let { id ->
                 val detail = gateway.call("/v1/signal-events/$id")
                 if (stamp == generation) showEvent(detail, id)
@@ -153,6 +160,11 @@ class NotificationModel(private val gateway: NotificationGateway, private val sc
         }
         val detail = gateway.call("/v1/signal-events/${item.eventId}")
         if (stamp != generation) return@action
+        if (item.id.isNotBlank() && item.status != "FAILED") {
+            current.value = current.value.copy(items = current.value.items.map {
+                if (it.id == item.id) it.copy(status = "READ") else it
+            })
+        }
         openedEvent = item.eventId
         showEvent(detail, item.eventId)
         current.value = current.value.copy(message = "已查看 · 查看通知不等于确认关注或解决。")
@@ -180,7 +192,7 @@ class NotificationModel(private val gateway: NotificationGateway, private val sc
         require(summary.length <= 1000)
         val contacts = detail.optJSONArray("contacts") ?: JSONArray()
         val history = detail.optJSONArray("history") ?: JSONArray()
-        current.value = current.value.copy(detail = summary, event = SignalDetail(id, detail.getString("status"),
+        current.value = current.value.copy(detail = attentionCopy(summary), event = SignalDetail(id, detail.getString("status"),
             detail.optBoolean("can_handle", false), detail.optString("actioned_at"), detail.optString("resolved_at"),
             (0 until contacts.length()).map { index -> contacts.getJSONObject(index).let {
                 val phone = it.getString("phone"); require(phone.matches(Regex("\\+[1-9][0-9]{6,14}")))
@@ -249,10 +261,18 @@ class NotificationModel(private val gateway: NotificationGateway, private val sc
     override fun onCleared() { clear(); super.onCleared() }
 }
 
+private fun attentionCopy(summary: String): String = when {
+    summary.startsWith("Mock 演示 · ") ->
+        "试聊期间的关注提示，请在应用内查看详情。"
+    summary.startsWith("Mock · ") ->
+        "试聊提示 · " + summary.removePrefix("Mock · ")
+    else -> summary
+}
+
 internal fun deliveryLabel(notice: JSONObject): String {
     val channel = when (notice.getString("channel")) { "SMS" -> "短信"; "PHONE" -> "语音电话"; "PUSH" -> "推送"; else -> "应用内" }
     val result = when {
-        notice.optBoolean("simulated") -> "Mock 模拟，未真实联系"
+        notice.optBoolean("simulated") -> "未实际发送，也未联系家人"
         notice.optString("error_code") == "DELIVERY_UNKNOWN" -> "结果未知，请人工核实（不会自动重发）"
         notice.optString("delivery_status") == "no-answer" -> "服务商报告无人接听"
         notice.optString("delivery_status") == "busy" -> "服务商报告忙线"

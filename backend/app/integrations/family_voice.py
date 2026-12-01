@@ -12,16 +12,20 @@ from app.platform.errors import AppError
 class CosyVoice:
     model = 'cosyvoice-v3.5-flash'
 
-    def __init__(self, settings, *, transport=None):
-        if not settings.family_voice_enabled or not settings.family_voice_api_key or not settings.family_voice_workspace_id:
+    def __init__(self, settings, *, transport=None, cleanup_only=False):
+        if (not (settings.family_voice_enabled or cleanup_only) or not settings.family_voice_api_key
+                or not settings.family_voice_workspace_id):
             raise AppError('VOICE_NOT_CONFIGURED', '家人音色服务尚未配置。', 503)
         if settings.app_env != 'dev':
             raise AppError('VOICE_NOT_CONFIGURED', '真实声音服务仅在开发联调环境启用。', 503)
         self.base = f'https://{settings.family_voice_workspace_id}.cn-beijing.maas.aliyuncs.com/api/v1/services/audio/tts'
         self.headers = {'Authorization': 'Bearer ' + settings.family_voice_api_key.get_secret_value()}
         self.transport = transport
+        self.cleanup_only = cleanup_only
 
     async def _manage(self, action, **values):
+        if self.cleanup_only and action != 'delete_voice':
+            raise AppError('VOICE_NOT_CONFIGURED', '家人音色服务尚未配置。', 503)
         try:
             async with httpx.AsyncClient(timeout=30, transport=self.transport, follow_redirects=False) as client:
                 async with client.stream('POST', self.base + '/customization', headers=self.headers,
@@ -33,9 +37,9 @@ class CosyVoice:
                         if len(data) > 65536:
                             raise ValueError('size')
                 result = json.loads(data)
-                if result.get('code'):
+                if not isinstance(result, dict) or result.get('code') or not isinstance(result.get('output'), dict):
                     raise ValueError('provider error')
-                return result.get('output', {})
+                return result['output']
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             raise AppError('VOICE_PROVIDER_UNAVAILABLE', '声音服务暂不可用，请稍后重试。', 503) from None
 
@@ -45,7 +49,7 @@ class CosyVoice:
         result = await self._manage('create_voice', target_model=self.model, prefix=prefix,
             audio='data:audio/wav;base64,' + base64.b64encode(sample).decode('ascii'), language_hints=['zh'])
         voice = result.get('voice_id')
-        if not isinstance(voice, str) or not voice.startswith(self.model + '-') or len(voice) > 256:
+        if not isinstance(voice, str) or not voice.startswith(f'{self.model}-{prefix}-') or len(voice) > 200:
             raise AppError('VOICE_PROVIDER_UNAVAILABLE', '声音制作结果无法确认。', 503)
         return voice
 
@@ -56,6 +60,8 @@ class CosyVoice:
         await self._manage('delete_voice', voice_id=voice_id)
 
     async def stream(self, text, voice_id, speed=1.0):
+        if self.cleanup_only:
+            raise AppError('VOICE_NOT_CONFIGURED', '家人音色服务尚未配置。', 503)
         if not text or len(text) > 2000 or not 0.5 <= speed <= 2:
             raise ValueError('Invalid speech input')
         payload = {'model': self.model, 'input': {'text': text, 'voice': voice_id,
@@ -85,10 +91,11 @@ class CosyVoice:
                                 if not value:
                                     continue
                                 event = json.loads(value)
-                                if event.get('code'):
+                                if not isinstance(event, dict) or event.get('code'):
                                     raise ValueError('Provider error')
-                                completed = completed or event.get('output', {}).get('finish_reason') == 'stop'
-                                encoded = event.get('output', {}).get('audio', {}).get('data')
+                                output = event.get('output') or {}
+                                completed = completed or output.get('finish_reason') == 'stop'
+                                encoded = (output.get('audio') or {}).get('data')
                                 if encoded:
                                     pcm = base64.b64decode(encoded, validate=True)
                                     total += len(pcm)
@@ -98,5 +105,5 @@ class CosyVoice:
                                         yield pcm[start:start + 8192]
                         if not total or not completed:
                             raise ValueError('Empty audio')
-        except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError):
+        except (httpx.HTTPError, TimeoutError, ValueError, AttributeError, TypeError):
             raise AppError('VOICE_PROVIDER_UNAVAILABLE', '家人声音暂不可用，已改用普通声音。', 503) from None

@@ -15,10 +15,20 @@ interface SessionStore {
     fun load(): JSONObject
     fun save(value: JSONObject)
     fun clear()
+    fun developerOrigin(): String? = null
+    fun setDeveloperOrigin(value: String) = Unit
 }
 
 class SecureSession(context: Context, storageName: String = "niannian-session", private val onClear: () -> Unit = {}) : SessionStore {
     private val preferences = context.getSharedPreferences(storageName, Context.MODE_PRIVATE)
+
+    private val connection = context.getSharedPreferences("niannian-debug-connection", Context.MODE_PRIVATE)
+
+    override fun developerOrigin(): String? = connection.getString("origin", null)
+    override fun setDeveloperOrigin(value: String) {
+        check(connection.edit().putString("origin", value).commit()) { "无法保存连接设置。" }
+    }
+
     private val associatedData = context.packageName.toByteArray(Charsets.UTF_8)
     private val alias = "$storageName-key"
 

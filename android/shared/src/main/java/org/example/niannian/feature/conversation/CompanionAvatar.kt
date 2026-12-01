@@ -1,5 +1,7 @@
 package org.example.niannian.feature.conversation
 
+import org.example.niannian.ui.PersimmonCompanionOrb
+
 import android.content.ActivityNotFoundException
 import android.graphics.BitmapFactory
 import android.net.Uri
