@@ -2,15 +2,12 @@ package org.example.niannian.feature.family
 
 import android.content.Context
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import org.example.niannian.ui.*
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -148,7 +145,7 @@ internal class HomeWeatherModel(private val gateway: WeatherGateway, private val
 }
 
 @Composable
-internal fun HomeWeatherCard(profile: String, scale: Float = 1f) {
+internal fun HomeWeatherCard(profile: String, online: Boolean, onWeather: (String) -> Unit) {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("home-weather", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
@@ -168,44 +165,44 @@ internal fun HomeWeatherCard(profile: String, scale: Float = 1f) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); model.pause() }
     }
-    LaunchedEffect(foreground, model, state.city, editing) {
-        if (foreground && !editing) while (true) { model.refresh(); delay(900_000) }
+    LaunchedEffect(foreground, model, state.city, editing, online) {
+        if (!online) model.pause()
+        else if (foreground && !editing) while (true) { model.refresh(); delay(900_000) }
     }
-    HomeCard {
-        Text(state.city?.let { "天气 · ${it.label}" } ?: "天气 · 请选择城市", fontSize = (18 * scale).sp)
-        when {
-            state.busy -> Text("正在获取天气…")
-            state.error.isNotBlank() -> Text(state.error, color = MaterialTheme.colorScheme.error)
-            state.weather != null -> {
-                val weather = state.weather!!
-                Text("${weather.temperature.roundToInt()}°C · ${weatherDescription(weather.code)}", fontSize = (24 * scale).sp)
-                Text("数据时间：${weather.time.atOffset(ZoneOffset.ofTotalSeconds(weather.offset))
-                    .format(DateTimeFormatter.ofPattern("M月d日 HH:mm XXX"))}")
+    val weather = state.weather?.takeIf { online && foreground }
+    LaunchedEffect(weather) { onWeather(weather?.let { weatherDescription(it.code) }.orEmpty()) }
+    val city = state.city?.label?.substringBefore(" · ")
+    val label = if (city == null) "☀ 选择天气城市" else "☀ $city" +
+        (weather?.let { " · ${it.temperature.roundToInt()}°" } ?: "")
+    SoftButton(label) { editing = true }
+    if (editing) NianNianBottomSheet("选择天气城市", { editing = false }) {
+        Caption("城市选择仅保存在本机。搜索词和所选城市坐标会发送给 Open-Meteo。")
+        if (!online) Caption("连接网络后可查询新城市。")
+        Field(query, { query = it.take(80) }, "城市名或拼音")
+        NianNianPrimaryButton("搜索城市", enabled = online && query.trim().length >= 2 && !state.busy) {
+            model.search(query)
+        }
+        if (state.busy) Caption("正在查询…")
+        if (state.error.isNotBlank()) Text(state.error, color = Danger)
+        state.matches.forEach { match ->
+            SoftButton(match.label, Modifier.fillMaxWidth(), enabled = online) {
+                prefs.edit().putString(profile, match.json()).apply()
+                model.select(match)
+                editing = false
             }
-            else -> Text("手动选择关注城市后显示天气，不代表家人的实时位置。")
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { editing = true }) { Text("选择城市") }
-            TextButton(onClick = { model.refresh() }, enabled = state.city != null && !state.busy) { Text("刷新") }
-            TextButton(onClick = { links.openUri("https://open-meteo.com/") }) { Text("来源：Open-Meteo") }
-        }
-    }
-    if (editing) AlertDialog(onDismissRequest = { editing = false }, title = { Text("选择天气城市") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("搜索词和所选城市坐标将发送给 Open-Meteo；不获取设备定位。城市选择仅保存在本机。")
-            OutlinedTextField(query, { query = it.take(80) }, label = { Text("城市名或拼音") }, singleLine = true)
-            Button(onClick = { model.search(query) }, enabled = query.trim().length >= 2 && !state.busy) { Text("搜索城市") }
-            if (state.busy) Text("正在查询…")
-            if (state.error.isNotBlank()) Text(state.error)
-            state.matches.forEach { city ->
+        if (state.city != null) {
+            weather?.let {
+                Caption("${state.city?.label} · ${weatherDescription(it.code)} · " +
+                    it.time.atOffset(ZoneOffset.ofTotalSeconds(it.offset)).format(DateTimeFormatter.ofPattern("M月d日 HH:mm")))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = model::refresh, enabled = online && !state.busy) { Text("刷新") }
                 TextButton(onClick = {
-                    prefs.edit().putString(profile, city.json()).apply()
-                    model.select(city); editing = false
-                }) { Text(city.label) }
+                    prefs.edit().remove(profile).apply(); model.select(null); editing = false
+                }) { Text("清除城市") }
             }
         }
-    }, confirmButton = { TextButton(onClick = { editing = false }) { Text("关闭") } },
-        dismissButton = { TextButton(onClick = {
-            prefs.edit().remove(profile).apply(); model.select(null); editing = false
-        }) { Text("清除城市") } })
+        TextButton(onClick = { runCatching { links.openUri("https://open-meteo.com/") } }) { Text("来源 · Open-Meteo") }
+    }
 }

@@ -16,6 +16,22 @@ class HomeStateTest {
     private val connected = CompanionState(loggedIn = true, userId = "elder-a",
         selected = FamilyChoice("family-a", "虚构家庭", "ELDER", "ACTIVE"))
 
+    @Test fun elderTabSelectionSurvivesRefreshAndRestoresAnyOfTheFourPages() {
+        val navigation = ElderNavigationState()
+        assertEquals(ElderTab.TODAY, navigation.tab)
+        assertEquals(listOf("今日", "聊聊", "记忆", "我的"), ElderTab.entries.map { it.label })
+        val saveScope = androidx.compose.runtime.saveable.SaverScope { it is String }
+        for (target in ElderTab.entries) {
+            for (start in ElderTab.entries) {
+                navigation.select(start)
+                navigation.select(target)
+                assertEquals(target, navigation.tab)
+            }
+            val saved = with(ElderNavigationState.Saver) { saveScope.save(navigation) }
+            assertEquals(target, ElderNavigationState.Saver.restore(requireNotNull(saved))?.tab)
+        }
+    }
+
     @Test fun homeMessagesUseRealReceiptsAndCannotCrossAccountOrFamilyBoundaries() {
         val letter = FamilyLetter("letter", "测试留言", "2026-10-23T00:00:00Z", true,
             listOf("a" to "READ", "b" to "RECEIVED", "c" to "QUEUED"))

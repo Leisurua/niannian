@@ -17,10 +17,10 @@ class ReminderBindingTest {
             override fun clear() { saved = JSONObject() }
         }
         var invalidations = 0
-        val first = FamilyRepository(store, false, onCacheInvalidated = { invalidations++ })
+        val first = FamilyRepository(store, false, onCacheInvalidated = { invalidations++ }, accountOrigin = "")
         first.noteFamily("family-a")
         assertEquals(1, invalidations)
-        val afterRestart = FamilyRepository(store, false, onCacheInvalidated = { invalidations++ })
+        val afterRestart = FamilyRepository(store, false, onCacheInvalidated = { invalidations++ }, accountOrigin = "")
         assertEquals("family-a", afterRestart.savedFamilyId())
         afterRestart.noteFamily("family-a")
         assertEquals(1, invalidations)

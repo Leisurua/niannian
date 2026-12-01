@@ -53,9 +53,10 @@ object BackgroundNotifications {
         generation++
         val manager = context.getSystemService(NotificationManager::class.java)
         val settings = prefs(context)
-        val restore = settings.getStringSet("restore", emptySet()).orEmpty() + manager.activeNotifications.mapNotNull { it.tag }
+        val active = manager.activeNotifications.filter { it.notification.channelId in listOf(CHANNEL, RESTORED_CHANNEL) }
+        val restore = settings.getStringSet("restore", emptySet()).orEmpty() + active.mapNotNull { it.tag }
         settings.edit().putStringSet("restore", restore).apply()
-        manager.cancelAll()
+        active.forEach { manager.cancel(it.tag, it.id) }
     }
 
     fun stop(context: Context) {
@@ -87,7 +88,8 @@ object BackgroundNotifications {
                     .apply { description = "已授权的关注事件；点击后核验并处理"; lockscreenVisibility = Notification.VISIBILITY_PRIVATE })
                 manager.createNotificationChannel(NotificationChannel(RESTORED_CHANNEL, "关注提示恢复", NotificationManager.IMPORTANCE_LOW)
                     .apply { setSound(null, null); enableVibration(false); lockscreenVisibility = Notification.VISIBILITY_PRIVATE })
-                val posted = manager.activeNotifications.mapNotNull { it.tag }.toSet()
+                val posted = manager.activeNotifications.filter { it.notification.channelId in listOf(CHANNEL, RESTORED_CHANNEL) }
+                    .mapNotNull { it.tag }.toSet()
                 posted.filter { it !in ids }.forEach { manager.cancel(it, 0) }
                 for (id in ledger.toPost(ids, settings.getStringSet("restore", emptySet()).orEmpty())) {
                     val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: continue

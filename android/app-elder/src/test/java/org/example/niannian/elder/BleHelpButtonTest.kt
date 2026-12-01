@@ -15,6 +15,16 @@ class BleHelpButtonTest {
         assertEquals(event.toString(), decodeHelpPress(frame()))
     }
 
+    @Test fun batteryReadsAcceptOnlyOneUnsignedPercentageByte() {
+        assertEquals(0, decodeHelpBattery(byteArrayOf(0)))
+        assertEquals(20, decodeHelpBattery(byteArrayOf(20)))
+        assertEquals(100, decodeHelpBattery(byteArrayOf(100)))
+        assertNull(decodeHelpBattery(byteArrayOf(101)))
+        assertNull(decodeHelpBattery(byteArrayOf(-1)))
+        assertNull(decodeHelpBattery(byteArrayOf()))
+        assertNull(decodeHelpBattery(byteArrayOf(10, 20)))
+    }
+
     @Test fun invalidVersionLengthAndUuidFlagsDoNotTriggerHelp() {
         assertNull(decodeHelpPress(frame().copyOf(16)))
         assertNull(decodeHelpPress(frame().apply { this[0] = 2 }))

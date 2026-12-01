@@ -123,7 +123,12 @@ class PcmPlayer {
         append(data)
     }
 
-    fun offerPreview(data: ByteArray): Boolean = playback?.buffer?.append(data) == true
+    fun playPreview(data: ByteArray, finished: () -> Unit, failed: (String) -> Unit) {
+        require(data.isNotEmpty() && data.size % 2 == 0)
+        start({}, finished, failed)
+        append(data)
+        finish()
+    }
 
     private fun append(data: ByteArray) {
         val session = playback ?: return
@@ -150,8 +155,10 @@ class VoiceRecorder(private val context: Context) {
     @Volatile private var recorder: AudioRecord? = null
     private var thread: Thread? = null
     private var result: ByteArray? = null
+    private var cancelled = false
+    @Synchronized
     fun start() {
-        check(!active)
+        check(thread?.isAlive != true)
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("请先允许麦克风权限。")
         }
@@ -163,7 +170,7 @@ class VoiceRecorder(private val context: Context) {
             input.release()
             error("录音设备无法初始化。")
         }
-        recorder = input; result = null; active = true
+        recorder = input; result = null; cancelled = false; active = true
         try {
             input.startRecording()
         } catch (error: Exception) {
@@ -179,15 +186,23 @@ class VoiceRecorder(private val context: Context) {
                     if (size <= 0) break
                     bytes.write(buffer, 0, size)
                 }
-                if (bytes.size() >= 24000 * 2 * 10) result = wav(bytes.toByteArray())
+                synchronized(this) {
+                    if (!cancelled && bytes.size() >= 24000 * 2 * 10) result = wav(bytes.toByteArray())
+                }
             } finally { active = false; runCatching { input.stop() }; input.release(); recorder = null }
         }.apply { isDaemon = true; name = "niannian-record"; start() }
     }
     fun finish(): ByteArray {
         active = false; runCatching { recorder?.stop() }; thread?.join(2000)
-        return result ?: error("请录制至少10秒清晰语音。")
+        return synchronized(this) {
+            val audio = result
+            result = null
+            if (audio == null) cancelled = true
+            audio ?: error("请录制至少10秒清晰语音。")
+        }
     }
-    fun cancel() { active = false; result = null; runCatching { recorder?.stop() } }
+    @Synchronized
+    fun cancel() { active = false; cancelled = true; result = null; runCatching { recorder?.stop() } }
     companion object {
         fun wav(pcm: ByteArray): ByteArray = ByteBuffer.allocate(44 + pcm.size).order(ByteOrder.LITTLE_ENDIAN)
             .put("RIFF".toByteArray()).putInt(36 + pcm.size).put("WAVEfmt ".toByteArray()).putInt(16)

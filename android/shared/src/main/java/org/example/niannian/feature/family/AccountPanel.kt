@@ -1,30 +1,28 @@
 package org.example.niannian.feature.family
 
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import android.provider.DocumentsContract
+import android.Manifest
+import android.app.NotificationManager
 import android.content.Context
+import android.os.Build
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import org.example.niannian.data.ApiFailure
+import org.example.niannian.ui.*
 import java.security.SecureRandom
 import java.util.Base64
 
 internal fun deletionProgress(value: JSONObject): String {
     val providers = value.getJSONArray("providers")
     val backup = value.getJSONObject("backup")
-    val complete = value.optString("status") == "COMPLETED" && value.optString("local_status") == "ERASED" &&
-        backup.optString("status") == "CONFIRMED" && (0 until providers.length()).all { providers.getJSONObject(it).optString("status") == "CONFIRMED" }
+    val complete = deletionIsComplete(value)
     return buildString {
         appendLine(if (complete) "全部删除已核验完成" else "删除尚未全部完成")
         appendLine("服务端本地数据：" + if (value.optString("local_status") == "ERASED") "已清理" else "处理中 / 待重试")
@@ -52,6 +50,8 @@ internal fun AccountPanel(model: CompanionModel, clearPrivateCache: suspend () -
     var lookup by remember { mutableStateOf<JSONObject?>(null) }
     var activeReceipt by remember { mutableStateOf<JSONObject?>(null) }
     var exportOwner by remember { mutableStateOf("") }
+    var notifyOnCompletion by remember { mutableStateOf(true) }
+    var permissionForDeletion by remember { mutableStateOf(false) }
     fun work(label: String, failure: String = "操作未完成，请检查网络、登录或凭证后重试。", block: suspend () -> String) {
         if (busy) return
         busy = true; message = label
@@ -62,7 +62,6 @@ internal fun AccountPanel(model: CompanionModel, clearPrivateCache: suspend () -
             finally { busy = false }
         }
     }
-    BackHandler { if (!busy) onBack() }
     fun query(value: JSONObject) = work("正在查询删除进度…") {
         try { deletionProgress(repo.deletionReceipt(value.getString("server"), value.getString("receipt_token"))) }
         catch (error: ApiFailure) {
@@ -72,6 +71,50 @@ internal fun AccountPanel(model: CompanionModel, clearPrivateCache: suspend () -
                 else -> throw error
             }
         }
+    }
+    fun submitDeletion(value: JSONObject) {
+        activeReceipt = value
+        work("正在提交账户删除…", "删除或本机清理结果未确认。请使用已保存的独立凭证查询进度。") {
+            val server = value.getString("server")
+            val token = value.getString("receipt_token")
+            val watching = if (!notifyOnCompletion) false else try {
+                DeletionCompletion.watch(context.applicationContext, server, token)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { false }
+            try {
+                val progress = deletionProgress(repo.deleteAccount(value.getString("user_id"), server, token))
+                if (notifyOnCompletion && !watching) "$progress\n后台通知暂无法启用。打开念念或用凭证查看进度。" else progress
+            } finally { withContext(NonCancellable + Dispatchers.Main) {
+                if (!repo.hasSession()) {
+                    try {
+                        clearPrivateCache()
+                        withContext(Dispatchers.IO) {
+                            val prefix = value.getString("user_id") + ":"
+                            val prefs = context.getSharedPreferences("home-weather", Context.MODE_PRIVATE)
+                            val edit = prefs.edit()
+                            prefs.all.keys.filter { it.startsWith(prefix) }.forEach { edit.remove(it) }
+                            check(edit.commit())
+                        }
+                    } finally { model.accountDeleted() }
+                }
+                receipt = null
+            } }
+        }
+    }
+
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (permissionForDeletion) {
+            permissionForDeletion = false
+            receipt?.let { submitDeletion(it) }
+        }
+    }
+    fun needsNotificationPermission() = Build.VERSION.SDK_INT >= 33 &&
+        !context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+    fun watchReceipt(value: JSONObject) = work("正在开启删除完成通知…") {
+        val watching = DeletionCompletion.watch(context.applicationContext, value.getString("server"), value.getString("receipt_token"))
+        if (watching && needsNotificationPermission()) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (watching) "核验完成后，这台设备会提示。未开启系统通知时，可打开念念查看提示。"
+        else "后台通知暂无法启用。打开念念或用凭证查看进度。"
     }
     val saveExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) work("正在生成并下载本人数据，请稍候…", "导出未完成，请检查连接与保存位置后重试。") {
@@ -118,21 +161,39 @@ internal fun AccountPanel(model: CompanionModel, clearPrivateCache: suspend () -
             "请核对查询服务器。"
         }
     }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("本人数据管理", fontSize = 28.sp)
-        Text("当前账户：" + state.userName.ifBlank { if (state.loggedIn) "已登录本人账户" else "未登录，仍可查询删除回执" })
+    NianNianBottomSheet("数据与注销", onBack, dismissEnabled = !busy) {
+        Caption("当前账户 · " + state.userName.ifBlank { if (state.loggedIn) "已登录本人账户" else "可查询删除回执" })
         if (busy) CircularProgressIndicator()
-        Text(message, fontSize = 20.sp)
-        Button(onClick = { exportOwner = state.userId; saveExport.launch("niannian-account.zip") }, enabled = !busy && state.userId.isNotBlank() && !state.busy) { Text("导出并保存 ZIP") }
-        Button(onClick = { confirmation = 1 }, enabled = !busy && state.userId.isNotBlank() && !state.busy) { Text("删除我的账户") }
-        activeReceipt?.let { value -> Button(onClick = { query(value) }, enabled = !busy) { Text("刷新删除进度") } }
-        Button(onClick = { openReceipt.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !busy) { Text("打开独立凭证 / 查询删除进度") }
-        Text("独立凭证等同查询权限，请妥善保管。供应商与备份未核验时，删除仍未完成。")
-        OutlinedButton(onClick = onBack, enabled = !busy) { Text("返回") }
+        Text(message)
+        if (state.loggedIn) {
+            val editable = !busy && state.userId.isNotBlank() && !state.busy
+            SoftButton("导出我的个人数据", Modifier.fillMaxWidth(), editable) {
+                exportOwner = state.userId
+                saveExport.launch("niannian-account.zip")
+            }
+            SoftButton("注销账号并删除数据", Modifier.fillMaxWidth(), editable, ink = Danger) { confirmation = 1 }
+        }
+        activeReceipt?.let { value ->
+            SoftButton("刷新删除进度", Modifier.fillMaxWidth(), !busy) { query(value) }
+            SoftButton("完成后提醒我", Modifier.fillMaxWidth(), !busy) { watchReceipt(value) }
+        }
+        SoftButton("打开独立凭证 / 查询删除进度", Modifier.fillMaxWidth(), !busy) {
+            openReceipt.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+        }
+        Caption("独立凭证等同查询权限，请妥善保管。供应商与备份未核验时，删除仍未完成。")
     }
     if (confirmation > 0) AlertDialog(onDismissRequest = { if (!busy) confirmation = 0 },
         title = { Text(if (confirmation == 1) "删除账户的影响" else "再次确认删除本人账户") },
-        text = { Text(if (confirmation == 1) "账户删除不可撤销，全部登录将失效，本端私有缓存会清理。先保存独立凭证，以便退出后查询进度。" else "查询凭证已保存。确认立即删除当前本人账户？供应商和备份需要另行核验。") },
+        text = {
+            Column {
+                Text(if (confirmation == 1) "账户删除不可撤销，全部登录将失效，本端私有缓存会清理。先保存独立凭证，以便退出后查询进度。"
+                    else "查询凭证已保存。确认立即删除当前本人账户？供应商和备份需要另行核验。")
+                if (confirmation == 2) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(notifyOnCompletion, { notifyOnCompletion = it })
+                    Text("完成后通知这台设备。念念会在本机加密保留查询凭证，核验完成后移除。")
+                }
+            }
+        },
         confirmButton = { TextButton(enabled = !busy, onClick = {
             if (confirmation == 1) {
                 confirmation = 0
@@ -142,26 +203,10 @@ internal fun AccountPanel(model: CompanionModel, clearPrivateCache: suspend () -
             } else {
                 confirmation = 0
                 val value = checkNotNull(receipt)
-                activeReceipt = value
-                work("正在提交账户删除…", "删除或本机清理结果未确认。请使用已保存的独立凭证查询进度。") {
-                    try { deletionProgress(repo.deleteAccount(value.getString("user_id"), value.getString("server"), value.getString("receipt_token"))) }
-                    finally { withContext(NonCancellable + Dispatchers.Main) {
-                        if (!repo.hasSession()) {
-                            try {
-                                clearPrivateCache()
-                                withContext(Dispatchers.IO) {
-                                    val prefix = value.getString("user_id") + ":"
-                                    val prefs = context.getSharedPreferences("home-weather", Context.MODE_PRIVATE)
-                                    val edit = prefs.edit()
-                                    prefs.all.keys.filter { it.startsWith(prefix) }.forEach { edit.remove(it) }
-                                    check(edit.commit())
-                                }
-                            }
-                            finally { model.accountDeleted() }
-                        }
-                        receipt = null
-                    } }
-                }
+                if (notifyOnCompletion && needsNotificationPermission()) {
+                    permissionForDeletion = true
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else submitDeletion(value)
             }
         }) { Text(if (confirmation == 1) "保存凭证" else "确认删除") } },
         dismissButton = { TextButton(onClick = { confirmation = 0; receipt = null }, enabled = !busy) { Text("取消") } })

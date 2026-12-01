@@ -8,15 +8,20 @@
 
 namespace {
 constexpr int buttonPin = 4;
+constexpr int batteryPin = 0;
+constexpr uint8_t unknownBattery = 0xFF;
+constexpr uint32_t batterySampleMs = 10000;
 constexpr uint32_t debounceMs = 45;
 constexpr uint32_t pairHoldMs = 4000;
 constexpr uint32_t pairWindowMs = 60000;
 constexpr uint32_t noConnection = BLE_HS_CONN_HANDLE_NONE;
 constexpr char serviceId[] = "a969ba54-806f-4d1b-b763-640c13563949";
 constexpr char eventId[] = "a969ba55-806f-4d1b-b763-640c13563949";
+constexpr char batteryLevelId[] = "a969ba56-806f-4d1b-b763-640c13563949";
 
 NimBLEServer* server = nullptr;
 NimBLECharacteristic* events = nullptr;
+std::atomic<uint8_t> batteryPercent{unknownBattery};
 Preferences binding;
 std::string trustedPeer;
 std::atomic<uint32_t> peer{noConnection};
@@ -79,6 +84,15 @@ class SubscriptionCallbacks final : public NimBLECharacteristicCallbacks {
     }
 } subscriptionCallbacks;
 
+class BatteryCallbacks final : public NimBLECharacteristicCallbacks {
+    void onRead(NimBLECharacteristic* characteristic, NimBLEConnInfo& info) override {
+        const bool trusted = info.getConnHandle() == peer.load() && authenticated(info) &&
+                             info.getIdAddress().toString() == trustedPeer;
+        const uint8_t level = trusted ? batteryPercent.load() : unknownBattery;
+        characteristic->setValue(&level, sizeof(level));
+    }
+} batteryCallbacks;
+
 void openPairingWindow() {
     if (peer.load() != noConnection) return;
     const uint32_t code = esp_random() % 1000000U;
@@ -86,6 +100,21 @@ void openPairingWindow() {
     pairingDeadline.store(millis() + pairWindowMs);
     Serial.printf("Pair %s with passkey %06lu within 60 seconds.\n",
                   NimBLEDevice::getAddress().toString().c_str(), static_cast<unsigned long>(code));
+}
+
+void sampleBattery() {
+    constexpr int samples = 8;
+    uint32_t total = 0;
+    for (int i = 0; i < samples; ++i) total += analogReadMilliVolts(batteryPin);
+    // Two equal resistors halve VBAT. Estimate the level for a 4.2 V single cell.
+    const uint32_t millivolts = total * 2 / samples;
+    uint8_t percent = unknownBattery;
+    if (millivolts >= 2800 && millivolts <= 4350) {
+        if (millivolts <= 3300) percent = 0;
+        else if (millivolts >= 4200) percent = 100;
+        else percent = static_cast<uint8_t>((millivolts - 3300) * 100 / 900);
+    }
+    batteryPercent.store(percent);
 }
 
 void sendPress(uint16_t handle) {
@@ -117,6 +146,10 @@ void setup() {
     auto* service = server->createService(serviceId);
     events = service->createCharacteristic(eventId, NIMBLE_PROPERTY::INDICATE | NIMBLE_PROPERTY::READ_AUTHEN);
     events->setCallbacks(&subscriptionCallbacks);
+    analogSetPinAttenuation(batteryPin, ADC_11db);
+    auto* batteryLevel = service->createCharacteristic(batteryLevelId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_AUTHEN, 1);
+    batteryLevel->setCallbacks(&batteryCallbacks);
+    sampleBattery();
     service->start();
 
     auto* advertising = NimBLEDevice::getAdvertising();
@@ -136,12 +169,17 @@ void loop() {
     static uint32_t lastEdge = 0;
     static uint32_t pressedAt = 0;
     static bool handled = false;
+    static uint32_t lastBatterySample = 0;
     if (events == nullptr) {
         delay(250);
         return;
     }
 
     const uint32_t now = millis();
+    if (now - lastBatterySample >= batterySampleMs) {
+        lastBatterySample = now;
+        sampleBattery();
+    }
     const int level = digitalRead(buttonPin);
     if (level != raw) {
         raw = level;

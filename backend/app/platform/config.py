@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     worker_stale_seconds: int = Field(default=45, ge=10, le=300)
     account_export_max_bytes: int = Field(default=104857600, ge=1048576, le=1073741824)
     avatar_generation_enabled: bool = False
+    avatar_worker_external: bool = False
     avatar_image_provider: Literal['qwen', 'doubao'] = 'qwen'
     avatar_image_base_url: str | None = None
     avatar_image_model: str | None = None
@@ -102,10 +103,12 @@ class Settings(BaseSettings):
             url = urlsplit(self.avatar_image_base_url)
             if url.scheme != 'https' or not url.hostname or url.username or url.password or url.query or url.fragment:
                 raise ValueError('AVATAR_IMAGE_BASE_URL must be HTTPS without credentials or query')
-        if self.avatar_generation_enabled and not all((self.avatar_image_base_url, self.avatar_image_model,
-                self.avatar_image_api_key, self.avatar_tha3_python, self.avatar_tha3_root, self.avatar_tha3_models,
-                self.avatar_face_cascade, self.avatar_rembg_models)):
-            raise ValueError('Avatar generation requires image API and THA3 worker configuration')
+        if self.avatar_generation_enabled:
+            if not self.avatar_image_base_url or not self.avatar_image_model:
+                raise ValueError('Avatar generation requires an image service URL and model')
+            if not self.avatar_worker_external and not all((self.avatar_image_api_key, self.avatar_tha3_python,
+                    self.avatar_tha3_root, self.avatar_tha3_models, self.avatar_face_cascade, self.avatar_rembg_models)):
+                raise ValueError('Avatar generation requires image API and THA3 worker configuration')
         if self.notification_external_enabled and self.app_env != 'dev':
             raise ValueError('external notifications require APP_ENV=dev')
         if self.ntfy_base_url:

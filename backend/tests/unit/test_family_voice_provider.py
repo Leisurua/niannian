@@ -20,6 +20,20 @@ def test_disabled_provider_never_calls_network():
     assert error.value.code == 'VOICE_NOT_CONFIGURED'
 
 
+def test_disabled_enrollment_can_still_delete_previously_created_voice():
+    config = settings().model_copy(update={'family_voice_enabled': False})
+
+    def handle(request):
+        assert json.loads(request.content)['input']['action'] == 'delete_voice'
+        return httpx.Response(200, json={'output': {}})
+
+    provider = CosyVoice(config, cleanup_only=True, transport=httpx.MockTransport(handle))
+    asyncio.run(provider.delete('voice-test'))
+    with pytest.raises(AppError) as error:
+        asyncio.run(provider.create(b'fictional', 'test'))
+    assert error.value.code == 'VOICE_NOT_CONFIGURED'
+
+
 def test_stream_is_bounded_pcm_and_uses_fixed_provider():
     pcm = b'\0\1' * 10000
     def handle(request):

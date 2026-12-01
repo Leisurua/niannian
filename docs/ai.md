@@ -2,7 +2,7 @@
 
 ## 当前可用范围
 
-文字会话支持可配置的 OpenAI 兼容 Chat Completions 服务（JSON 模式），默认仍为明确标记的 Mock。开发环境通过 `LLM_PROVIDER=openai_compatible`、URL、模型及密钥显式启用。已接入 DeepSeek V4.1 Flash（`deepseek-flash`），通过虚构输入的真实供应商调用及隔离库 WebSocket 两轮对话验证。含中文模型的 Android 老人端已在 Pixel 7 / API 35 模拟器用合成语音完成本机转写、真实 DeepSeek 回答和系统朗读，虚拟扬声器采集到实际音频。实体手机语音联调尚待验证。配置见 [部署说明](deployment.md#真实-llm-文字联调)。
+文字会话支持可配置的 OpenAI 兼容 Chat Completions 服务（JSON 模式），默认仍为明确标记的 Mock。开发环境通过 `LLM_PROVIDER=openai_compatible`、URL、模型及密钥显式启用。已接入 DeepSeek V4.1 Flash（`deepseek-flash`），通过虚构输入的真实供应商调用及隔离库 WebSocket 两轮对话验证。含中文模型的 Android 老人端已在 Pixel 7 / API 35 模拟器用合成语音完成本机转写、真实 DeepSeek 回答和系统朗读，虚拟扬声器采集到实际音频。真机已验证文字对话与 TTS，ASR 仍受本机系统引擎连接失败阻断，实际范围见 [测试说明](../tests/README.md#android-语音实机验证2026-10-22)。配置见 [部署说明](deployment.md#真实-llm-文字联调)。
 
 | 能力 | 实现入口 | 当前行为 |
 | --- | --- | --- |
@@ -113,8 +113,10 @@ Mock 模式保留有限短语；诈骗组合和明确求助继续由独立确定
 
 ## 家人授权音色
 
-新增家人音色录入、本人批准云制作、试听确认启用和老人选择；每人每家庭一个启用版本，代录者不能代授权。云端使用百炼北京区 cosyvoice-v3.5-flash；默认关闭，不把 Mock 标为复刻成功。真实相似度和双端设备体验仍需获准样本实测。
+新增家人音色录入、本人批准云制作、试听确认启用和老人选择；每个家庭最多保留五个已发布音色，同一成员可保留多个。代录者不能代授权。云端使用百炼北京区 cosyvoice-v3.5-flash；默认关闭，不把 Mock 标为复刻成功。真实相似度和双端设备体验仍需获准样本实测。
 
 会话保留文字输入协议；客户端以 session.start.audio_capabilities=["pcm_v1"] 协商输出音频。assistant.text.speech_mode 为 device/cloud/none，旧客户端保留系统朗读；新客户端接收 tts.start/chunk/end/error，使用 playback_id 与 in_reply_to 丢弃迟到音频。PCM 为 24 kHz、16-bit 单声道，每块最多 8192 字节，经 Base64 传输。后端允许相对播放进度提前发送约两秒的音频，并在发送每段前复验权限。Android 起播前在内存缓存约 400 毫秒；短回复收到结束包即可播放，打断时清空缓存。只合成最终获准文本；当前服务端 MockTTS 不承担真实音频输出，真实链路位于 conversation/speech.py。
 
 voice.select 切换本人已获准音色，不清空对话；voice.selected 确认切换，音频事件携带 voice_profile_id，客户端丢弃旧音色包；text.input、repeat、slow_down 可携带 speech_rate（0.5—2）。音色选择按账号/家庭共享。录音、云端处理与生命周期边界见 security.md，配置见 deployment.md。
+
+每条 WebSocket 连接可缓存最近一次成功合成的家人音色 PCM，最多 30 秒。重播的回复文本、记忆依赖、音色版本和语速一致时复用音频，语速变化时重新合成。日期、天气和提醒的重播仍先重新查询。超出缓存上限的回复照常播放。

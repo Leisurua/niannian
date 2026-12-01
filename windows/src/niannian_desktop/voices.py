@@ -3,6 +3,7 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from .api import ApiError
 from .audio import Audio
 from .voice_api import VoiceApi
 
@@ -49,6 +50,8 @@ class VoicePanel(ttk.Frame):
                     self.pending = False
                     done(value)
                 self.post(success, epoch)
+            except ApiError as error:
+                self.post(lambda message=error.message: self.failure(message), epoch)
             except Exception:
                 self.post(lambda: self.failure('操作未完成，请检查配置、授权和网络后刷新重试。'), epoch)
         threading.Thread(target=work, daemon=True).start()
@@ -98,11 +101,12 @@ class VoicePanel(ttk.Frame):
 
 
 class FamilyVoices(VoicePanel):
-    def __init__(self, parent, app):
+    def __init__(self, parent, app, *, own_only=False):
         super().__init__(parent, app)
+        self.own_only = own_only
         self.profiles, self.members = [], []
         self.sample = None
-        ttk.Label(self, text='念念使用家人授权音色，始终是 AI。演示账号不能证明真实身份。', wraplength=850).pack(anchor='w')
+        ttk.Label(self, text='念念使用本人授权的音色，始终是 AI。', wraplength=850).pack(anchor='w')
         ttk.Label(self, text='请在安静环境，用自然普通话朗读 15–20 秒：\n“你好，我是念念的声音提供者。今天的天气很舒服，我们可以聊聊生活中的小事，也可以一起回忆开心的时光。”', wraplength=850).pack(anchor='w', pady=8)
         row = ttk.Frame(self); row.pack(fill='x')
         ttk.Button(row, text='刷新成员和声音', command=self.refresh).pack(side='left')
@@ -142,8 +146,14 @@ class FamilyVoices(VoicePanel):
             self.list.delete(0, 'end')
             for row in self.profiles:
                 self.list.insert('end', f"{row['display_name']} · {row['status']}")
-            self.status.set('已刷新。制作中请稍后刷新；只有声音本人能授权和发布。')
-        self.run(lambda api, family: (api.members(family), api.profiles(family)), show)
+            self.status.set('已刷新。制作中请稍后刷新，声音本人可授权并发布。' if result.get('available')
+                            else '当前连接的服务未开启云端音色制作。')
+        def load(api, family):
+            user = api.client.user
+            members = ([{'user_id': user['id'], 'display_name': user.get('display_name') or '本人'}]
+                       if self.own_only else api.members(family))
+            return members, api.profiles(family)
+        self.run(load, show)
 
     def selected(self):
         selection = self.list.curselection()
@@ -187,10 +197,16 @@ class FamilyVoices(VoicePanel):
 
     def preview(self, kind):
         row = self.selected()
-        if row:
+        if row and row.get(f'{kind}_available'):
             self.run(lambda api, _: api.audio(row['id'], kind), self.audio.preview)
+        elif row:
+            self.status.set('这段音频暂不可用，请刷新制作状态。')
 
     def approve(self):
+        row = self.selected()
+        if not row or not self.app.client or row['owner_user_id'] != str(self.app.client.user['id']) or row['status'] != 'PENDING':
+            self.status.set('请选择您本人待授权的录音。')
+            return
         if messagebox.askyesno('声音本人授权', '仅声音本人确认：允许将这次录音交给阿里云百炼制作音色，供本家庭当前及以后加入的老人使用。念念仍是 AI，可随时撤回。云服务可能留存调用数据，删除音色不代表所有副本已删除。', parent=self):
             self.mutate('approve')
 

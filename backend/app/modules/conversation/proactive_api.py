@@ -32,6 +32,8 @@ async def confirm(family_id: UUID, owner_user_id: UUID, body: proactive.ConfirmI
 
 @router.post('/pause-today', operation_id='pauseProactiveToday')
 async def pause(family_id: UUID, owner_user_id: UUID, request: Request,
-                idempotency_key: str = Header(), actor=Depends(current_identity), db=Depends(transaction)):
-    return await proactive.command(db, actor, family_id, owner_user_id, 'pause', {}, idempotency_key,
+                idempotency_key: str = Header(), body: proactive.PauseInput | None = None,
+                actor=Depends(current_identity), db=Depends(transaction)):
+    command = 'pause' if body is None or body.paused else 'resume'
+    return await proactive.command(db, actor, family_id, owner_user_id, command, {}, idempotency_key,
         get_settings(), request.state.request_id)

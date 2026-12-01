@@ -226,6 +226,7 @@ fun ConversationPanel(model: ConversationModel, familyId: String, userId: String
                     }
                 }
                 org.example.niannian.feature.voice.LocalVoiceProfiles.current?.let {
+                    org.example.niannian.feature.voice.SyncConversationVoice(it, model, familyId, userId)
                     org.example.niannian.feature.voice.VoicePicker(it, model, familyId, userId)
                 }
                 if (state.proactiveInvitationId.isNotBlank()) {
@@ -236,7 +237,7 @@ fun ConversationPanel(model: ConversationModel, familyId: String, userId: String
                     Control("暂时不聊", !unavailable && !state.busy) { model.respondToInvitation("DECLINE") }
                     Control("今天少打扰我", !unavailable && !state.busy) { model.respondToInvitation("PAUSE_TODAY") }
                 }
-                if (state.llmMode == "mock") Text("闲聊为 Mock 演示", color = MaterialTheme.colorScheme.primary)
+                if (state.llmMode == "mock") Text("当前为试聊，闲聊使用预设回复", color = MaterialTheme.colorScheme.primary)
                 if (state.connected && !state.voiceAllowed)
                     Text("语音尚未授权：请在“家庭与授权设置 → 用于我与念念的交流”中允许语音处理。文字聊天仍可使用。", fontSize = 18.sp)
                 if (state.connected) {
@@ -253,7 +254,7 @@ fun ConversationPanel(model: ConversationModel, familyId: String, userId: String
 }
 
 @Composable
-private fun ConversationUsageDialog(handsFree: Boolean, llmMode: String, onClose: () -> Unit) {
+internal fun ConversationUsageDialog(handsFree: Boolean, llmMode: String, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("使用与隐私说明") },
@@ -266,7 +267,7 @@ private fun ConversationUsageDialog(handsFree: Boolean, llmMode: String, onClose
                     else "点击说话后可说“再说一遍”“慢一点”“恢复语速”“停一下”或“结束聊天”。播放时可点“打断并说话”或停止。", fontSize = 18.sp)
                 Text("朗读音量可用手机音量键调整。", fontSize = 18.sp)
                 if (llmMode == "real") Text("想让家人核对一段往事，可以说“请把这段记忆交给家人确认：”再说一句自己的往事或偏好。", fontSize = 18.sp)
-                if (llmMode == "mock") Text("闲聊为 Mock 演示，日期、天气和提醒查询使用实际数据。", fontSize = 18.sp)
+                if (llmMode == "mock") Text("试聊使用预设回复。日期、天气和提醒仍可照常查询。", fontSize = 18.sp)
                 Text("已内置中文模型时，声音在本机识别。系统识别和朗读服务可能联网。应用不保存录音；控制口令直接执行，其他文字用于查询或 AI 对话。请勿说出密码或验证码。", fontSize = 18.sp)
             }
         },
@@ -277,5 +278,75 @@ private fun ConversationUsageDialog(handsFree: Boolean, llmMode: String, onClose
 @Composable private fun Control(label: String, enabled: Boolean, action: () -> Unit) {
     Button(onClick = action, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
         Text(label, fontSize = 20.sp)
+    }
+}
+
+@Composable
+fun rememberConversationVoiceInput(model: ConversationModel, familyId: String, userId: String,
+    endOnDispose: Boolean = false): () -> Unit {
+    val owner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+    val currentIdentity = model.state.collectAsState().value
+    val weatherPrefs = remember(context) { context.getSharedPreferences("home-weather", Context.MODE_PRIVATE) }
+    val weatherProfile = "$userId:$familyId:$userId"
+    fun beginVoice() {
+        if (model.state.value.voiceRecovery == VoiceRecovery.CONFIRM_IDENTITY) model.confirmVoiceIdentity(false)
+        else model.voiceEntry()
+    }
+    DisposableEffect(weatherPrefs, weatherProfile, model) {
+        fun refreshWeather() {
+            model.setWeatherCity(runCatching {
+                JSONObject(weatherPrefs.getString(weatherProfile, null).orEmpty()).optInt("id").takeIf { it > 0 }
+            }.getOrNull())
+        }
+        refreshWeather()
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == weatherProfile) refreshWeather()
+        }
+        weatherPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { weatherPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val voiceFactory = LocalConversationVoiceFactory.current
+    val voice = remember(context, voiceFactory) { voiceFactory(context) }
+    var permissionSession by remember(familyId, userId) { mutableStateOf<String?>(null) }
+    val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val requestedSession = permissionSession
+        permissionSession = null
+        if (requestedSession != null && model.state.value.id == requestedSession && model.state.value.family == familyId
+            && model.state.value.user == userId && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            if (granted) beginVoice() else model.voicePermissionDenied()
+        }
+    }
+    LaunchedEffect(model, familyId, userId, currentIdentity.family, currentIdentity.user) {
+        if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) model.bind(familyId, userId)
+    }
+    DisposableEffect(model, voice) {
+        model.attachVoice(voice)
+        onDispose { model.detachVoice(voice) }
+    }
+    DisposableEffect(owner, model, familyId, userId) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) { permissionSession = null; model.clear() }
+            if (event == Lifecycle.Event.ON_START) model.bind(familyId, userId)
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            permissionSession = null
+            if (endOnDispose) model.leaveChat(familyId, userId) else model.clear()
+        }
+    }
+    return {
+        val current = model.state.value
+        if (current.connected && current.family == familyId && current.user == userId && current.voiceAllowed &&
+            permissionSession == null && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                beginVoice()
+            } else {
+                model.interrupt()
+                permissionSession = current.id
+                microphone.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
     }
 }

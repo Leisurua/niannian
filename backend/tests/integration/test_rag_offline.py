@@ -136,7 +136,7 @@ def test_grounded_mock_reply_repeat_rechecks_revoke_and_injection_is_data(system
         handshake(ws, cid)
         ws.send_json(ws_frame(cid, 'text.input', 2, {'text': FACT}))
         assert ws.receive_json()['payload']['state'] == 'THINKING'
-        assert ws.receive_json()['payload']['text'] == 'Mock · 已确认的家庭记录：' + FACT
+        assert ws.receive_json()['payload']['text'] == '已确认的家庭记录：' + FACT
         ws.receive_json()
         if interrupted:
             ws.send_json(ws_frame(cid, 'interrupt', 3))

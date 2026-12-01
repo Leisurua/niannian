@@ -10,7 +10,7 @@ class VoiceProfile(Base):
     __tablename__ = 'voice_profile'
     __table_args__ = (
         CheckConstraint("status IN ('UPLOADING','PENDING','QUEUED','GENERATING','READY','ACTIVE','FAILED','REVOKED','DELETED')", name='ck_voice_status'),
-        Index('uq_voice_active', 'family_id', 'owner_user_id', unique=True, postgresql_where=text("status = 'ACTIVE'")),
+        Index('ix_voice_active_family', 'family_id', postgresql_where=text("status = 'ACTIVE'")),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
     family_id: Mapped[UUID] = mapped_column(ForeignKey('family.id', ondelete='RESTRICT'))

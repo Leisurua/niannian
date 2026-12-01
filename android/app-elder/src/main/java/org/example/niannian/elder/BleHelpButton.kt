@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal val blePermissions = arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
 private val serviceId = UUID.fromString("a969ba54-806f-4d1b-b763-640c13563949")
+private val batteryLevelId = UUID.fromString("a969ba56-806f-4d1b-b763-640c13563949")
+private const val batteryRefreshMs = 60_000L
 private val eventId = UUID.fromString("a969ba55-806f-4d1b-b763-640c13563949")
 private val descriptorId = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
@@ -41,9 +43,15 @@ internal fun decodeHelpPress(frame: ByteArray): String? {
     return key.takeIf { it.version() == 4 && it.variant() == 2 }?.toString()
 }
 
+internal fun decodeHelpBattery(value: ByteArray): Int? =
+    value.singleOrNull()?.toInt()?.and(0xff)?.takeIf { it <= 100 }
+
+internal const val LOW_BATTERY_PERCENT = 20
+
 internal data class HelpButtonTarget(val user: String, val family: String)
 internal data class HelpButtonState(val message: String = "", val bound: Boolean = false,
-    val scanning: Boolean = false, val pairing: Boolean = false, val candidates: List<String> = emptyList())
+    val scanning: Boolean = false, val pairing: Boolean = false, val candidates: List<String> = emptyList(),
+    val connected: Boolean = false, val batteryPercent: Int? = null)
 
 /** GATT is active only while the elder app is visible and has a matching family binding. */
 @SuppressLint("MissingPermission")
@@ -67,6 +75,7 @@ internal class BleHelpButton(context: Context) {
     private var subscribed = false
 
     private val reconnect = Runnable { connect() }
+    private val refreshBattery = Runnable { readBattery() }
     private val timeout = Runnable { if (gatt != null && !subscribed) disconnected("连接超时") }
     private val endScan = Runnable {
         stopScan()
@@ -257,9 +266,11 @@ internal class BleHelpButton(context: Context) {
     private fun closeGatt() {
         main.removeCallbacks(timeout)
         main.removeCallbacks(reconnect)
+        main.removeCallbacks(refreshBattery)
         val connection = gatt
         gatt = null
         subscribed = false
+        current.value = current.value.copy(connected = false, batteryPercent = null)
         if (connection != null) runCatching { connection.close() }
     }
 
@@ -298,9 +309,20 @@ internal class BleHelpButton(context: Context) {
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     main.removeCallbacks(timeout)
                     subscribed = true
-                    message("蓝牙求助按钮已连接。")
+                    current.value = current.value.copy(connected = true, message = "蓝牙求助按钮已连接。")
+                    readBattery()
                 } else disconnected("按钮订阅未成功")
             }
+        }
+
+        override fun onCharacteristicRead(connection: BluetoothGatt, characteristic: BluetoothGattCharacteristic,
+            value: ByteArray, status: Int) {
+            acceptBattery(connection, characteristic, value, status)
+        }
+
+        @Deprecated("Android callback before API 33")
+        override fun onCharacteristicRead(connection: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            acceptBattery(connection, characteristic, characteristic.value ?: byteArrayOf(), status)
         }
 
         override fun onCharacteristicChanged(connection: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
@@ -310,6 +332,27 @@ internal class BleHelpButton(context: Context) {
         @Deprecated("Android callback before API 33")
         override fun onCharacteristicChanged(connection: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             characteristic.value?.let { accept(connection, characteristic, it.copyOf()) }
+        }
+    }
+
+    private fun readBattery() {
+        val connection = gatt ?: return
+        if (!subscribed || !availablePermissions()) return
+        val characteristic = connection.getService(serviceId)?.getCharacteristic(batteryLevelId) ?: return
+        // This optional read starts only after the help-event subscription has completed.
+        if (!runCatching { connection.readCharacteristic(characteristic) }.getOrDefault(false)) {
+            current.value = current.value.copy(batteryPercent = null)
+        }
+        main.postDelayed(refreshBattery, batteryRefreshMs)
+    }
+
+    private fun acceptBattery(connection: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
+        if (characteristic.uuid != batteryLevelId || characteristic.service.uuid != serviceId) return
+        val percent = if (status == BluetoothGatt.GATT_SUCCESS) decodeHelpBattery(value) else null
+        main.post {
+            if (connection === gatt && subscribed && availablePermissions()) {
+                current.value = current.value.copy(batteryPercent = percent)
+            }
         }
     }
 

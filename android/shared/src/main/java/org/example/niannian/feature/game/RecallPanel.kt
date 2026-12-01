@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import org.example.niannian.feature.memory.MemoryModel
+import org.example.niannian.ui.*
 
 private val generalPrompts = listOf(
     "小时候，您最喜欢玩什么？",
@@ -39,7 +40,8 @@ private val generalPrompts = listOf(
 )
 
 @Composable
-internal fun RecallPanel(model: MemoryModel, familyId: String, allowed: Boolean, scale: Float, close: () -> Unit) {
+internal fun RecallPanel(model: MemoryModel, familyId: String, allowed: Boolean, scale: Float,
+    onChat: ((String) -> Unit)? = null, close: () -> Unit) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     var useFamily by remember(familyId, allowed) { mutableStateOf(false) }
     var turn by remember { mutableIntStateOf(0) }
@@ -62,9 +64,8 @@ internal fun RecallPanel(model: MemoryModel, familyId: String, allowed: Boolean,
     val prompt = if (available.isEmpty()) generalPrompts[turn % generalPrompts.size]
         else "想想「${available[turn % available.size]}」。当时有没有一件令您印象深刻的小事？"
 
-    AlertDialog(onDismissRequest = close, title = { Text("想起从前", fontSize = (26 * scale).sp) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    NianNianBottomSheet("老时光问答", close) {
+                StatusTag("轻松一刻")
                 Text(prompt, fontSize = (22 * scale).sp,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 Text(when {
@@ -73,14 +74,13 @@ internal fun RecallPanel(model: MemoryModel, familyId: String, allowed: Boolean,
                     personal -> "当前没有可用的家庭记忆，已显示通用题目。"
                     else -> "通用题目"
                 }, fontSize = (16 * scale).sp)
-                Text("随意想一想，也可以略过。回答只留给自己，应用不会记录。", fontSize = (18 * scale).sp)
+                Caption("随意想一想。您可以自己回忆，也可以主动请小念陪您聊。")
                 if (allowed) {
                     OutlinedButton(onClick = { useFamily = !useFamily }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                         Text(if (useFamily) "换用通用题目" else "使用我的家庭记忆", fontSize = (18 * scale).sp)
                     }
                 }
-            }
-        },
-        confirmButton = { Button(onClick = { turn++ }) { Text("换一题", fontSize = (18 * scale).sp) } },
-        dismissButton = { TextButton(onClick = close) { Text("结束", fontSize = (18 * scale).sp) } })
+                if (onChat != null && !personal) NianNianPrimaryButton("和小念聊聊这题") { onChat(prompt) }
+                SoftButton("换一题", Modifier.fillMaxWidth()) { turn++ }
+    }
 }
