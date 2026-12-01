@@ -19,6 +19,14 @@ python scripts/verify.py integration backend/tests/integration/test_messages.py
 
 APK 隐私检查按需执行：构建两个 Demo Debug APK 后设置 `NIANNIAN_REQUIRE_APKS=1`，运行 `python -m unittest discover -s tests/security -p test_artifact_scan.py`。不要求全部变体，不在每次 Python 测试中扫描旧 APK 或整个 Git 历史。
 
+## 电脑端审计与家庭成员管理验证（2026-12-01）
+
+- 使用隔离 PostgreSQL 测试库、真实 MinIO 和本地 BGE 模型运行后端集成回归，覆盖家庭隔离、成员管理、私有照片、记忆撤权、提醒、家属通知和账户数据清理。Python、Windows 和隐私检查 584 项、后端集成 247 项、Android 共享模块 179 项通过。双端调试 APK 构建、lint、签名校验和 Windows wheel 安装检查通过。
+- Windows 子女端使用两个虚构个人账号验证邀请、本人确认、成员列表、角色更新、版本冲突、撤销资格和退出清理。Pixel 7 模拟器验证 Android 家属端选择邀请角色、照护人预览并确认加入，以及老人端接受长辈邀请。
+- Windows 和 WSL 的回环测试使用隔离库和虚构资料。DeepSeek 在受信任的本地 HTTPS 和鉴权 WSS 上连续完成两轮文字对话，分别返回 43 和 86，响应耗时 0.70 秒和 0.68 秒，会话结束后服务端记录为已完成。
+- 核验老人端 APK 包含中文 Vosk 模型和许可证。电脑端用同一模型和合成语音样本验证唤醒词、停止口令及提醒查询转写。ESP32-C3 固件完成编译和合并镜像校验，基础 Compose、TLS 合并配置及部署脚本语法通过。
+- 指定手机和平板的实际收音、播音、摄像头接近唤醒及锁屏送达，ESP32-C3 按键实物，外部电话或短信送达、目标环境和供应商备份核验仍需在对应环境验证。
+
 ## Android 核心业务实机验证（2026-10-20）
 
 使用 Android 12 / MIUI 真机、老人端与家属端独立 Demo Debug 测试包，连接本地 API、worker、PostgreSQL 和真实 MinIO；账户、记忆及图片均为虚构测试数据，原有应用与数据保留。

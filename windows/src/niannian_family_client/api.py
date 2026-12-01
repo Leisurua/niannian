@@ -34,6 +34,10 @@ class NianNianClient(ApiClient):
             idempotency_key=str(uuid4()),
         )
 
+    def update_member(self, family_id: str, member: dict, changes: dict) -> dict:
+        path = f"/v1/families/{quote(family_id, safe='')}/members/{quote(member['id'], safe='')}"
+        return self._request("PATCH", path, body=changes, expected_version=member["version"])
+
     def accept_invitation(self, token: str, display_name: str | None = None) -> dict[str, Any]:
         body: dict[str, Any] = {"confirm_identity": True}
         if display_name:

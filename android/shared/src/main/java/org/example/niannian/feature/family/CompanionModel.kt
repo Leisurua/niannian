@@ -147,16 +147,16 @@ class CompanionModel(private val repository: FamilyRepository, val elder: Boolea
         home(result.getString("id"))
     }
 
-    fun inviteElder() = action {
-        require(!elder)
+    fun inviteMember(role: String) = action {
+        require(!elder && current.value.canManageMembers && role in familyRoles) { "需要家庭管理权限和有效角色。" }
+        current.value = current.value.copy(invite = "")
         val family = current.value.selected ?: return@action
-        val result = repository.call("/v1/families/${family.id}/invitations", "POST", JSONObject().put("target_role", "ELDER")
+        val result = repository.call("/v1/families/${family.id}/invitations", "POST", JSONObject().put("target_role", role)
             .put("expires_at", Instant.now().plusSeconds(600).toString()).put("max_usage", 1), true)
         current.value = current.value.copy(invite = result.getString("token"), message = "配对码十分钟内有效，可使用一次。请只发给受邀家人。")
     }
 
     fun inspectInvitation(code: String) = action {
-        require(elder)
         val token = ConnectionPolicy.invitation(code)
         val member = repository.call("/v1/family-invitations/$token/accept", "POST", JSONObject())
         repository.saveInvitation(token, member.getString("family_id"), member.optString("inviter_display_name"))
@@ -165,7 +165,6 @@ class CompanionModel(private val repository: FamilyRepository, val elder: Boolea
     }
 
     fun confirmInvitation() = action {
-        require(elder)
         require(InvitationPolicy.canConfirm(current.value.selected?.id, current.value.selected?.status,
             repository.invitationFamily())) { "请重新读取当前家庭的配对码，核对后再确认。" }
         val token = ConnectionPolicy.invitation(repository.pendingInvitation())

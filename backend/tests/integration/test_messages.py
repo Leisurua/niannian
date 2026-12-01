@@ -111,7 +111,6 @@ def test_paging_binding_scope_and_validation(system):
 
 
 def test_windows_clients_use_main_backend_with_android_receipts_refresh_and_logout(system, monkeypatch):
-    from niannian_desktop import api
     from niannian_family_client.api import NianNianClient
     from niannian_elder_demo.api import ElderClient
     from app.modules.auth.service import codec
@@ -125,13 +124,14 @@ def test_windows_clients_use_main_backend_with_android_receipts_refresh_and_logo
             raise HTTPError(request.full_url, response.status_code, 'API error', response.headers, io.BytesIO(response.content))
         return io.BytesIO(response.content)
 
-    monkeypatch.setattr(api, 'urlopen', transport)
     family = NianNianClient('http://testserver')
+    monkeypatch.setattr(family._opener, 'open', transport)
     login_result = family.login()
     assert family.backend_features() == {'devices': True, 'messages': True}
     fid = family.create_family('虚构跨设备家庭')['id']
     token = family.create_invitation(fid)['token']
     elder = ElderClient('http://testserver')
+    monkeypatch.setattr(elder._opener, 'open', transport)
     elder.login(); elder.accept_invitation(token)
     family.register_family_device(fid)
     elder.register_device(fid)

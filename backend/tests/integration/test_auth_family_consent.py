@@ -116,6 +116,27 @@ def test_family_idempotency_scope_and_pending_confirmation(system):
         assert connection.execute(text('SELECT used_count FROM family_invitation')).scalar() == 1
 
 
+def test_delegated_admin_cannot_change_creator_and_revocation_hides_name(system):
+    client, _, _, _ = system
+    family, child, creator_headers, _, delegate_headers, delegate = family_with_elder(client)
+    base = f"/v1/families/{family['id']}/members"
+    owner = next(m for m in client.get(base, headers=creator_headers).json()['items']
+                 if m['user_id'] == child['user']['id'])
+    delegated = client.patch(f"{base}/{delegate['id']}", headers={**creator_headers, 'If-Match': str(delegate['version'])},
+                             json={'permission_codes': ['MEMBER_ADMIN']})
+    assert delegated.status_code == 200
+    owner_path = f"{base}/{owner['id']}"
+    assert client.patch(owner_path, headers={**delegate_headers, 'If-Match': str(owner['version'])},
+                        json={'status': 'REVOKED'}).status_code == 403
+    assert client.patch(owner_path, headers={**creator_headers, 'If-Match': str(owner['version'])},
+                        json={'status': 'REVOKED'}).status_code == 409
+    revoked = client.patch(f"{base}/{delegate['id']}",
+                           headers={**creator_headers, 'If-Match': str(delegated.json()['version'])},
+                           json={'status': 'REVOKED'})
+    assert revoked.status_code == 200 and revoked.json()['display_name'] == ''
+    assert client.get(base, headers=delegate_headers).status_code == 404
+
+
 def test_consent_is_subject_owned_immutable_and_immediately_revoked(system):
     client, engine, factory, _ = system
     fam, child, ch, elder, eh, _ = family_with_elder(client)

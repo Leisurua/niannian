@@ -276,6 +276,8 @@ API 和 worker 同时配置 `CONTACT_ENCRYPTION_KEY`（用 `python -c "from cryp
 
 #### Windows 免费私有 ntfy
 
+Windows 子女端可在「连接与登录」使用个人账号，地址需为 HTTPS 或本机回环。在「家庭与设备」选择家庭和受邀角色，生成单次邀请码。Android 长辈端与家属端均可输入邀请码、预览家庭与角色，再由本人确认加入。Windows「家庭成员」可刷新名册、修改角色及确认撤销资格。家庭切换或退出时清除已显示的成员。成员版本冲突时刷新后再操作。
+
 [官方 Windows 版](https://docs.ntfy.sh/install/#windows)可直接自托管，无需购买云推送套餐。项目提供 `infra/ntfy/setup_windows.py`：下载固定版本并核对 SHA256，创建 HTTPS 证书、默认拒绝的主题权限、后端只写账号和一个手机只读账号，写入本地 `.env`，不覆盖已有联系人加密密钥。例如在项目根目录运行（地址替换为电脑当前局域网 IPv4）：
 
 ```powershell
