@@ -1,5 +1,9 @@
+from .account import DeletionCompletion
+
+
 class DesktopLifecycle:
-    def _init_lifecycle(self):
+    def _init_lifecycle(self, application):
+        self.deletion_completion = DeletionCompletion(self, application)
         self._exit_requested = None
         self._exiting = False
         self._closed = False

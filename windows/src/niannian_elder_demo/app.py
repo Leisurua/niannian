@@ -40,7 +40,7 @@ class ElderDemoApp(DesktopLifecycle, tk.Tk):
         self.busy = False
         self.polling = False
         self._poll_after_id: str | None = None
-        self._init_lifecycle()
+        self._init_lifecycle("NianNianElderDemo")
         self._configure_styles()
         self._build_ui()
         self._load_settings()

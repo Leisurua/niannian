@@ -4,13 +4,52 @@ import secrets
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
-from niannian_desktop.account import receipt_text
+from niannian_desktop.account import DeletionCompletion, receipt_text
 from niannian_desktop.api import ApiClient, ClientError
 
 
 class AccountTransportTest(unittest.TestCase):
+    def test_saved_receipt_is_checked_after_restart_only_against_its_original_server(self):
+        receipt = {'server': 'https://example.org', 'receipt_token': secrets.token_urlsafe(32)}
+        pending = {'status': 'COMPLETED', 'local_status': 'ERASED', 'backup': {'status': 'CONFIRMED'},
+                   'providers': [{'status': 'REQUIRES_OPERATOR'}]}
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            receipt_file = folder / 'receipt.json'
+            receipt_file.write_text(json.dumps(receipt), encoding='utf-8')
+            with (patch('niannian_desktop.account.settings_path', return_value=folder / 'settings.json'),
+                  patch('niannian_desktop.account.ApiClient') as client,
+                  patch('niannian_desktop.account.messagebox.showinfo') as notice):
+                watcher = DeletionCompletion(Mock(), 'test')
+                self.assertTrue(watcher.watch(receipt, receipt_file))
+                self.assertNotIn(receipt['receipt_token'], watcher.path.read_text(encoding='utf-8'))
+                watcher = DeletionCompletion(Mock(), 'test')
+                watcher.tasks.submit = lambda label, operation, success: watcher.tasks.results.put(
+                    (0, True, operation(), success, label))
+                receipt_file.write_text(json.dumps({**receipt, 'server': 'https://other.example.org'}), encoding='utf-8')
+                watcher.check()
+                watcher.finish_check()
+                client.assert_not_called()
+
+                receipt_file.write_text(json.dumps(receipt), encoding='utf-8')
+                client.return_value.deletion_receipt.return_value = pending
+                watcher.check()
+                watcher.finish_check()
+                client.assert_called_once_with(receipt['server'])
+                client.return_value.deletion_receipt.assert_called_once_with(receipt['receipt_token'])
+                notice.assert_not_called()
+
+                pending['providers'][0]['status'] = 'CONFIRMED'
+                watcher.check()
+                watcher.finish_check()
+                notice.assert_called_once()
+                self.assertEqual(watcher.records, {})
+
     def test_export_and_lost_deletion_reply_recovery(self):
         token = secrets.token_urlsafe(32)
         calls = []

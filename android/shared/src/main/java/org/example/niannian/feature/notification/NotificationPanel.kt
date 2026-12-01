@@ -2,9 +2,12 @@ package org.example.niannian.feature.notification
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import org.example.niannian.ui.*
 import androidx.compose.ui.platform.LocalContext
@@ -14,6 +17,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 
+private enum class DialOutcome(val label: String) {
+    CONNECTED("已接通"), NOT_CONNECTED("未接通"), NOT_DIALED("未拨打"), UNKNOWN("无法确认")
+}
+
 @Composable
 fun NotificationPanel(model: NotificationModel, family: String, user: String, subjects: List<Pair<String, String>>,
     unavailable: Boolean, authorizationKey: String, elder: Boolean = false, initialNotificationId: String = "",
@@ -22,26 +29,59 @@ fun NotificationPanel(model: NotificationModel, family: String, user: String, su
     val state by model.state.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val context = LocalContext.current
-    var contactNotice by remember(family, selected) { mutableStateOf("") }
+    var contactNotice by remember(family, selected, user) { mutableStateOf("") }
+    val dialScope = "$user/$family/$selected"
+    var dialRecord by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    fun dialEvent() = dialRecord.getOrNull(1)?.takeIf { dialRecord.firstOrNull() == dialScope }
+    val dialer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val id = dialEvent()
+        if (id != null && dialRecord.getOrNull(2) == "WAITING") dialRecord = arrayListOf(dialScope, id, "REPORT")
+    }
+    fun dial(eventId: String, phone: String) {
+        model.dialContact(eventId, phone) { authorizedPhone ->
+            val previous = dialRecord
+            dialRecord = arrayListOf(dialScope, eventId, "WAITING")
+            contactNotice = ""
+            try {
+                dialer.launch(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", authorizedPhone, null)))
+            } catch (_: Exception) {
+                dialRecord = previous
+                contactNotice = "此设备无法打开系统拨号。"
+            }
+        }
+    }
     var confirmation by remember(state.event, family, selected) { mutableStateOf<String?>(null) }
-    if (manageLifecycle) DisposableEffect(lifecycle, family, selected, user, unavailable, authorizationKey) {
+    DisposableEffect(lifecycle, family, selected, user, unavailable, authorizationKey, manageLifecycle) {
         fun activate() {
             model.clear()
             if (!unavailable && selected.isNotBlank()) {
                 model.bind(family, selected, user)
                 if (initialNotificationId.isNotBlank()) model.openNotification(initialNotificationId)
-                model.startPolling()
+                model.startPolling(dialEvent())
             }
         }
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) model.clear()
-            if (event == Lifecycle.Event.ON_START) activate()
+            if (manageLifecycle && event == Lifecycle.Event.ON_STOP) model.clear()
+            if (manageLifecycle && event == Lifecycle.Event.ON_START) activate()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val id = dialEvent()
+                if (id != null && dialRecord.getOrNull(2) == "WAITING") dialRecord = arrayListOf(dialScope, id, "REPORT")
+            }
         }
-        lifecycle?.addObserver(observer)
-        if (lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true) activate() else model.clear()
-        onDispose { lifecycle?.removeObserver(observer); model.clear() }
+        lifecycle.addObserver(observer)
+        if (manageLifecycle && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) model.clear()
+        onDispose {
+            lifecycle.removeObserver(observer)
+            if (manageLifecycle) model.clear()
+        }
     }
-    if (unavailable || state.family != family || state.owner != selected || state.user != user) {
+    val canView = !unavailable && state.family == family && state.owner == selected && state.user == user
+    val pendingDial = dialEvent()?.takeIf { dialRecord.getOrNull(2) in listOf("WAITING", "REPORT") }
+    LaunchedEffect(manageLifecycle, canView, pendingDial, state.loaded, state.busy) {
+        if (!manageLifecycle && canView && pendingDial != null && state.loaded && !state.busy)
+            model.restoreDialedEvent(pendingDial)
+    }
+    if (!canView) {
         NianNianEmptyState("通知暂不可用", if (unavailable) "请先在账户页面核实上次操作。" else "正在核对家庭通知范围。")
         return
     }
@@ -84,14 +124,9 @@ fun NotificationPanel(model: NotificationModel, family: String, user: String, su
                     event.deliveries.forEach { Text(it) }
                     Text("电话回执见上方；是否联系到本人仍需核实，家属人工联系记录见下方。")
                     if (elder) event.contacts.forEach { contact ->
-                        OutlinedButton(enabled = !state.busy, onClick = {
-                            model.dialHelpContact(event.id, contact.phone) { phone ->
-                                contactNotice = try {
-                                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phone, null)))
-                                    "已打开系统拨号，请在拨号页确认。通话结果请查看系统电话。"
-                                } catch (_: Exception) { "此设备没有可用的拨号应用。" }
-                            }
-                        }) { Text("打电话给 ${contact.name}", fontSize = 20.sp) }
+                        OutlinedButton(enabled = !state.busy, onClick = { dial(event.id, contact.phone) }) {
+                            Text("打电话给 ${contact.name}", fontSize = 20.sp)
+                        }
                     }
                 }
                 Text("处理状态：${signalStatusLabel(event.status)}", fontSize = 20.sp)
@@ -105,12 +140,7 @@ fun NotificationPanel(model: NotificationModel, family: String, user: String, su
                     event.contacts.forEach { contact ->
                         Text("${contact.name}${if (contact.emergency) " · 紧急联系人" else ""}")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = {
-                                contactNotice = try {
-                                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", contact.phone, null)))
-                                    "已打开拨号。返回后请刷新并人工记录实际联系结果。"
-                                } catch (_: Exception) { "此设备没有可用的拨号应用。" }
-                            }, enabled = !state.busy) { Text("拨号") }
+                            OutlinedButton(onClick = { dial(event.id, contact.phone) }, enabled = !state.busy) { Text("拨号") }
                             OutlinedButton(onClick = {
                                 contactNotice = try {
                                     context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", contact.phone, null)))
@@ -118,6 +148,14 @@ fun NotificationPanel(model: NotificationModel, family: String, user: String, su
                                 } catch (_: Exception) { "此设备没有可用的短信应用。" }
                             }, enabled = !state.busy) { Text("发短信") }
                         }
+                    }
+                }
+                if (dialEvent() == event.id) {
+                    val outcome = DialOutcome.entries.firstOrNull { it.name == dialRecord.getOrNull(2) }
+                    if (outcome != null) Text("最近一次拨号：${outcome.label}（本人确认）", fontSize = 18.sp)
+                    else {
+                        Text("已打开系统拨号")
+                        OutlinedButton(onClick = { dialRecord = arrayListOf(dialScope, event.id, "REPORT") }) { Text("记录通话结果") }
                     }
                 }
                 if ("CONTACT" in event.actions) Button(onClick = { confirmation = "CONTACT" }, enabled = !state.busy) { Text("记录已联系") }
@@ -155,6 +193,20 @@ fun NotificationPanel(model: NotificationModel, family: String, user: String, su
                 }
             }
         }
+    }
+    val dialedEvent = dialEvent()
+    if (dialedEvent != null && state.event?.id == dialedEvent && dialRecord.getOrNull(2) == "REPORT") {
+        val dismiss = { dialRecord = arrayListOf(dialScope, dialedEvent, DialOutcome.UNKNOWN.name) }
+        AlertDialog(onDismissRequest = dismiss, title = { Text("这次电话接通了吗？") },
+            text = {
+                Column {
+                    Text("请选择实际结果。此记录仅在本机显示，家属联系处理需另行确认。")
+                    for (outcome in DialOutcome.entries) {
+                        OutlinedButton(onClick = { dialRecord = arrayListOf(dialScope, dialedEvent, outcome.name) },
+                            modifier = Modifier.fillMaxWidth()) { Text(outcome.label, fontSize = 18.sp) }
+                    }
+                }
+            }, confirmButton = {})
     }
     confirmation?.let { action ->
         AlertDialog(onDismissRequest = { confirmation = null },

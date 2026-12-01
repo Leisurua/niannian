@@ -75,10 +75,10 @@ def test_close_waits_for_running_login_then_revokes_it_and_destroys_window():
     class Window(DesktopLifecycle):
         pass
     app = Window()
-    app.protocol = Mock(); app.after_cancel = Mock(); app.destroy = Mock()
+    app.protocol = Mock(); app.after = Mock(); app.after_cancel = Mock(); app.destroy = Mock()
     app._clear_message_view = Mock(); app._reset_session_view = Mock(); app._show_error = Mock()
     app.tasks = SimpleNamespace(invalidate=Mock(), submit=Mock())
-    app._init_lifecycle()
+    app._init_lifecycle("NianNianLifecycleTest")
     app.busy = True; app.polling = True; app._poll_after_id = 'poll'
     app.client = None
     app.close_window()

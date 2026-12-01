@@ -90,6 +90,7 @@ fun CompanionScreen(model: CompanionModel,
                 }
             }
         }
+        DeletionCompletionNotice(model.accountRepository)
     }
 }
 

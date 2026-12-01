@@ -1,4 +1,5 @@
 """Self-service account operations; saved receipt remains usable without login."""
+import hashlib
 import json
 import re
 import secrets
@@ -9,14 +10,22 @@ from pathlib import Path
 from tkinter import ttk, filedialog, messagebox, simpledialog
 
 from niannian_desktop.api import ApiClient, ApiError, normalize_base_url
+from niannian_desktop.settings import settings_path
+from niannian_desktop.tasks import BackgroundTasks
+
+
+def deletion_is_complete(value):
+    providers = value.get('providers')
+    backup = value.get('backup')
+    return (value.get('status') == 'COMPLETED' and value.get('local_status') == 'ERASED'
+            and isinstance(backup, dict) and backup.get('status') == 'CONFIRMED'
+            and isinstance(providers, list)
+            and all(isinstance(p, dict) and p.get('status') == 'CONFIRMED' for p in providers))
 
 
 def receipt_text(value):
     providers = value.get('providers', [])
-    complete = (value.get('status') == 'COMPLETED' and value.get('local_status') == 'ERASED'
-        and value.get('backup', {}).get('status') == 'CONFIRMED'
-        and all(p.get('status') == 'CONFIRMED' for p in providers))
-    lines = ['全部删除已核验完成' if complete else '删除尚未全部完成',
+    lines = ['全部删除已核验完成' if deletion_is_complete(value) else '删除尚未全部完成',
         '服务端本地数据：' + ('已清理' if value.get('local_status') == 'ERASED' else '处理中 / 待重试'),
         '备份：' + ('已核验' if value.get('backup', {}).get('status') == 'CONFIRMED' else '未核验，仍未完成')]
     for p in providers:
@@ -52,11 +61,81 @@ def save_file(path):
         temporary.unlink(missing_ok=True)
 
 
+def receipt_fingerprint(receipt):
+    return hashlib.sha256((receipt['server'] + '\0' + receipt['receipt_token']).encode()).hexdigest()
+
+
+class DeletionCompletion:
+    def __init__(self, app, application):
+        self.app = app
+        self.path = settings_path(application).with_name('deletion-notices.json')
+        self.tasks = BackgroundTasks()
+        try:
+            self.records = json.loads(self.path.read_text(encoding='utf-8'))
+            if not isinstance(self.records, dict):
+                self.records = {}
+        except (OSError, ValueError):
+            self.records = {}
+        self.app.after(1000, self.check)
+
+    def save(self, records):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with save_file(self.path) as output:
+            output.write(json.dumps(records).encode('utf-8'))
+        self.records = records
+
+    def watch(self, receipt, path):
+        key = receipt_fingerprint(receipt)
+        try:
+            self.save({**self.records, key: str(Path(path).absolute())})
+        except OSError:
+            return False
+        return True
+
+    def check(self):
+        if not self.records:
+            self.app.after(60_000, self.check)
+            return
+        records = self.records.copy()
+
+        def fetch():
+            completed = []
+            for key, path in records.items():
+                try:
+                    receipt = read_receipt(path)
+                    if receipt_fingerprint(receipt) != key:
+                        continue
+                    result = ApiClient(receipt['server']).deletion_receipt(receipt['receipt_token'])
+                    if deletion_is_complete(result):
+                        completed.append(key)
+                except Exception:
+                    continue
+            return completed
+
+        self.tasks.submit('检查账户删除回执', fetch, None)
+        self.app.after(1000, self.finish_check)
+
+    def finish_check(self):
+        result = next(self.tasks.drain(), None)
+        if result is None:
+            self.app.after(1000, self.finish_check)
+            return
+        ok, completed, _, _ = result
+        if ok and completed:
+            messagebox.showinfo('账户删除完成', '账户删除已全部核验完成。可在本人数据管理中打开已保存的凭证查看详情。', parent=self.app)
+            try:
+                self.save({key: path for key, path in self.records.items() if key not in completed})
+            except OSError:
+                pass
+        self.app.after(60_000, self.check)
+
+
 class AccountWindow(tk.Toplevel):
     def __init__(self, app):
         super().__init__(app)
         self.app = app
         self.receipt = None
+        self.receipt_path = None
         self.resume_polling = app.polling
         app._stop_polling()
         self.title('本人数据管理')
@@ -73,6 +152,8 @@ class AccountWindow(tk.Toplevel):
             ttk.Button(self, text=title, command=command).pack(fill='x', padx=20, pady=10)
         self.refresh = ttk.Button(self, text='刷新删除进度', command=self.query, state='disabled')
         self.refresh.pack(fill='x', padx=20, pady=10)
+        self.watch = ttk.Button(self, text='完成后提醒我', command=self.watch_receipt, state='disabled')
+        self.watch.pack(fill='x', padx=20, pady=10)
         ttk.Label(self, text='独立凭证等同查询权限，请妥善保管。查询不需要登录；供应商及备份未核验时仍显示未完成。', wraplength=650).pack(padx=20, pady=10)
 
     def close(self):
@@ -134,10 +215,10 @@ class AccountWindow(tk.Toplevel):
                 output.write(json.dumps(receipt).encode('utf-8'))
         except OSError:
             self.status.set('凭证未保存，未提交删除。'); return
-        if simpledialog.askstring('再次确认本人删除', '请输入“删除我的账户”确认不可撤销的删除。', parent=self) != '删除我的账户':
+        if simpledialog.askstring('再次确认本人删除', '请输入“删除我的账户”确认不可撤销的删除。念念运行时会自动检查保存的凭证，完成后提示。', parent=self) != '删除我的账户':
             return
-        self.receipt = receipt
-        self.refresh.configure(state='normal')
+        self.set_receipt(receipt, path)
+        watching = self.app.deletion_completion.watch(receipt, path)
         self.app._stop_polling()
         self.app.tasks.invalidate()
         for name in ('voice_panel', 'insights'):
@@ -151,7 +232,11 @@ class AccountWindow(tk.Toplevel):
             window = getattr(self.app, name, None)
             if window and window.winfo_exists():
                 window.destroy()
-        self.run('提交账户删除', lambda: receipt_text(client.delete_account(receipt['receipt_token'])), deleted=True)
+        def submit():
+            progress = receipt_text(client.delete_account(receipt['receipt_token']))
+            return progress if watching else progress + '\n完成通知未启用。可用凭证查询。'
+
+        self.run('提交账户删除', submit, deleted=True)
 
     def lookup(self):
         if self.app.busy:
@@ -165,9 +250,22 @@ class AccountWindow(tk.Toplevel):
             self.status.set('凭证文件无效，无法查询。'); return
         if not messagebox.askyesno('确认查询服务器', '将凭证发送到：' + receipt['server'] + '\n仅在确认这是原删除服务器时继续。', parent=self):
             return
-        self.receipt = receipt
-        self.refresh.configure(state='normal')
+        self.set_receipt(receipt, path)
         self.query()
+
+    def set_receipt(self, receipt, path):
+        self.receipt = receipt
+        self.receipt_path = path
+        self.refresh.configure(state='normal')
+        self.watch.configure(state='normal')
+
+    def watch_receipt(self):
+        if self.app.busy or self.receipt is None:
+            return
+        if self.app.deletion_completion.watch(self.receipt, self.receipt_path):
+            self.status.set('念念运行时会自动检查已保存的凭证，核验完成后提示。请保留凭证文件。')
+        else:
+            self.status.set('完成通知未启用。仍可使用凭证查询。')
 
     def query(self):
         receipt = self.receipt
