@@ -85,6 +85,8 @@ LLM_TIMEOUT_SECONDS=20
 
 Linux Compose 从忽略提交的 `infra/linux/.env` 读取同一组 LLM 配置。保存后执行当前部署模式对应的部署脚本，使 API 和 worker 重新加载配置。
 
+自定义启动器设置的环境变量优先于 `.env`。若已配置 DeepSeek 但连接后仍显示 Mock，请检查启动器是否写死 `LLM_PROVIDER=mock`，移除该覆盖后重启 API 和 worker。
+
 Android 老人端用个人账号登录并加入家庭，点击“开始聊天”，输入文字后发送。连接后的聊天卡片显示“AI 对话”或“Mock 演示”；成功回复后可继续第二轮，停止会取消等待，失败可重新编辑上一条。断线不会自动重发，重连后需重新说明话题；回顾仍需单独授权。
 
 含 Vosk 中文模型的老人端在本机转写，普通包使用设备的中文识别服务。回复使用系统 TTS，无须配置后端 ASR/TTS 密钥。在“用于我与念念的交流”中允许语音处理，再点“点击说话”并允许麦克风。看到“您说，我在听”后开始说话，说完等自动识别或点“说完了”，转写自动提交现有 LLM，回复显示并朗读。“停止”取消当前识别、请求或播放。“打断并说话”停播后开始新输入。支持“再说一遍”“说慢一点”“关闭朗读”，音量使用手机音量键。识别、朗读或权限不可用时保留文字入口，数据边界见 [安全说明](security.md)。真机收音、扬声器输出和设备引擎兼容性尚待验证。
@@ -171,6 +173,16 @@ python -m app.worker.main --avatar --serve # 单 GPU 顺序处理照片任务
 ```
 
 GPU worker 使用同一份后端源码与业务规则，通过配置的独立 Python 执行抠图和推理。Linux 的 Python 路径改为 `venv/bin/python`。如果 API 主机和 GPU 主机分离，在 API 主机设置 `AVATAR_WORKER_EXTERNAL=true`，并让两台主机使用相同的图像供应商、URL 和模型。图像 API 密钥和渲染路径只配在运行 `--avatar` 的 GPU 主机上。GPU 主机可以通过仅监听回环地址的 SSH 隧道访问云端私有数据库和存储，手机仍通过原 HTTPS 地址连接。没有运行 `--avatar` 时制作任务保持等待。生成请求不自动重试，处理失败后由本人取消并重选；未确认任务 24 小时到期。服务端清理和外部副本边界见 [安全说明](security.md#tha3-本机形象)。
+
+Windows GPU 主机可通过 [渲染启动脚本](../infra/windows/start-avatar-worker.ps1) 将云端私有 PostgreSQL 和对象存储转发至本机回环地址。脚本使用已验证的 SSH 主机密钥，在隧道断开时重连。启动前在渲染进程环境中配置 `DATABASE_URL` 和 `S3_ENDPOINT` 指向本机转发端口，保留相应的凭据和上面的图像渲染配置。SSH 私钥和凭据由主机管理。
+
+```powershell
+.\infra\windows\start-avatar-worker.ps1 -SshTarget 'renderer@example.com' `
+    -IdentityFile $identityPath -KnownHostsFile $knownHostsPath `
+    -PythonPath $workerPython -BackendDirectory .\backend -LogDirectory $logDirectory
+```
+
+默认将本机 `25432`、`29000` 分别转发到云端回环的 `5432`、`9000`。可按实际端口设置 `-RemoteDatabasePort` 和 `-RemoteStoragePort`，本机端口有冲突时也可覆盖本机默认值。将预载入配置的启动入口交给 Windows 计划任务，在登录时启动，并设置每五分钟无限重复、错过运行时尽快启动和运行中忽略新实例。主机关机、休眠或无法连网期间，新制作请求在云端排队。
 
 准备一张 512×512 的透明背景 RGBA PNG 动漫立绘；角色正面直立，头部按上游规范位于图片上半部中央的 128×128 区域，手不要遮挡脸部。脚本检查尺寸与透明背景，但不能自动判断立绘布局或人物还原质量。使用自己的立绘生成新角色包：
 
