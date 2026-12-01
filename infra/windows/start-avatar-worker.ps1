@@ -23,16 +23,18 @@ $backend = (Resolve-Path -LiteralPath $BackendDirectory).Path
 $logs = (Resolve-Path -LiteralPath $LogDirectory).Path
 $statusLog = Join-Path $logs 'local-worker-status.log'
 $ports = @($LocalDatabasePort, $LocalStoragePort)
+# OpenSSH parses -o values as ssh_config entries, including their inner quotes.
+$knownHostsOption = 'UserKnownHostsFile="' + $knownHosts.Replace('\', '/') + '"'
 $arguments = @(
     '-N', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10',
-    '-o', 'StrictHostKeyChecking=yes', '-o', "UserKnownHostsFile=$knownHosts",
+    '-o', 'StrictHostKeyChecking=yes', '-o', $knownHostsOption,
     '-o', 'IdentitiesOnly=yes', '-i', $identity, '-o', 'ExitOnForwardFailure=yes',
     '-o', 'ServerAliveInterval=20', '-o', 'ServerAliveCountMax=3',
     '-L', "127.0.0.1:${LocalDatabasePort}:127.0.0.1:$RemoteDatabasePort",
     '-L', "127.0.0.1:${LocalStoragePort}:127.0.0.1:$RemoteStoragePort", $SshTarget
 )
 $sshArguments = ($arguments | ForEach-Object {
-    if ($_ -match '\s') { '"' + $_ + '"' } else { $_ }
+    if ($_ -match '[\s"]') { '"' + $_.Replace('"', '\"') + '"' } else { $_ }
 }) -join ' '
 
 function Write-WorkerStatus([string]$Message) {

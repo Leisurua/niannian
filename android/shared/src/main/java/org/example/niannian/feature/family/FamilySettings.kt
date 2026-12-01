@@ -14,6 +14,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import org.example.niannian.ui.*
 
+internal val familyRoles = listOf("ELDER", "CHILD", "CAREGIVER", "EMERGENCY_CONTACT")
+
 internal val consentLabels = linkedMapOf(
     "VOICE" to "语音处理", "PORTRAIT" to "数字人形象", "FAMILY_MEMORY" to "家庭记忆",
     "HEALTH_MEDICATION" to "健康与用药信息", "CONVERSATION_SUMMARY" to "交流摘要",
@@ -33,14 +35,14 @@ internal fun FamilyMembership(state: CompanionState, model: CompanionModel, onli
         if (showHeading) {
             Text(state.selected?.name ?: "还没有选择家庭", style = MaterialTheme.typography.titleLarge)
             Caption(state.selected?.let { "${roleLabel(it.role)} · ${membershipLabel(it.status)}" } ?:
-                if (model.elder) "使用家人提供的邀请码加入。" else "创建家庭后可邀请长辈。")
+                if (model.elder) "使用家人提供的邀请码加入。" else "创建新家庭，或使用家人提供的邀请码加入。")
         }
         if (state.families.size > 1) {
             SettingsRow("切换家庭", "选择当前要查看的家庭", enabled, onClick = { sheet = "switch" })
             SettingsDivider()
         }
         if (!model.elder) SettingsRow("创建家庭", "开启一个新的家庭空间", enabled, onClick = { sheet = "create" })
-        if (model.elder) SettingsRow("输入邀请码", "和家人核对后加入家庭", enabled, onClick = { sheet = "join" })
+        SettingsRow("输入邀请码", "和家人核对后加入家庭", enabled, onClick = { sheet = "join" })
         if (state.selected?.status == "PENDING") {
             if (state.invitationInviter.isNotBlank()) Caption("邀请人 · ${state.invitationInviter}")
             Caption("请向提供邀请码的家人核对身份、家庭名称和角色。加入后可逐项决定授权。")
@@ -170,7 +172,7 @@ internal fun FamilyMembers(state: CompanionState, model: CompanionModel) {
     val context = LocalContext.current
     var confirmation by remember { mutableStateOf<Member?>(null) }
     var selectedMember by remember { mutableStateOf<Member?>(null) }
-    var invitation by remember { mutableStateOf(false) }
+    var inviteStep by remember(state.selected?.id, state.userId) { mutableStateOf("") }
     val editable = state.canChange(true) && state.canManageMembers
     NianNianCard {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -179,12 +181,12 @@ internal fun FamilyMembers(state: CompanionState, model: CompanionModel) {
                 Text(state.selected?.name ?: "家庭成员", style = MaterialTheme.typography.titleLarge)
                 Caption("${state.members.size} 位可见成员")
             }
-            if (state.canManageMembers) SoftButton("生成邀请码", enabled = editable) { invitation = true; model.inviteElder() }
+            if (state.canManageMembers) SoftButton("邀请家庭成员", enabled = editable) { inviteStep = "role" }
         }
         if (state.members.isEmpty()) Caption("暂无可查看的成员。")
         state.members.forEach { member ->
             SettingsDivider()
-            val manageable = editable && member.userId != state.userId && member.status in listOf("PENDING", "ACTIVE")
+            val manageable = editable && member.userId != state.userId && member.userId != state.creator && member.status in listOf("PENDING", "ACTIVE")
             SettingsRow(member.name.ifBlank { roleLabel(member.role) }, "${roleLabel(member.role)} · ${membershipLabel(member.status)}",
                 onClick = if (manageable) ({ selectedMember = member }) else null) {
                 if (manageable) Text("管理 ›", color = InkSoft, style = MaterialTheme.typography.labelMedium)
@@ -212,14 +214,22 @@ internal fun FamilyMembers(state: CompanionState, model: CompanionModel) {
         Confirm("撤销成员资格？", "撤销 ${member.name} 在当前家庭的访问资格。授权历史会保留。",
             { confirmation = null }, label = "确认撤销", enabled = editable) { model.revokeMember(member) }
     }
-    if (invitation) NianNianBottomSheet("长辈邀请码", { invitation = false }) {
+    if (inviteStep == "role" && editable) NianNianBottomSheet("选择受邀成员的角色", { inviteStep = "" }) {
+        familyRoles.forEach { role ->
+            SoftButton(roleLabel(role), Modifier.fillMaxWidth()) {
+                inviteStep = "code"
+                model.inviteMember(role)
+            }
+        }
+    }
+    if (inviteStep == "code" && state.canManageMembers) NianNianBottomSheet("家庭邀请码", { inviteStep = "" }) {
         if (state.busy) Caption("正在生成…")
         else if (state.invite.isNotBlank() && state.error.isBlank()) {
             val code = ConnectionPolicy.displayPairingCode(state.invite)
             Text(code, style = MaterialTheme.typography.headlineSmall)
-            Caption("仅供指定长辈使用，十分钟内可使用一次。加入家庭后仍需分项授权。")
+            Caption("仅供受邀家人使用，十分钟内可使用一次。加入家庭后仍需分项授权。")
             NianNianSageButton("复制邀请码") {
-                val clip = ClipData.newPlainText("长辈邀请码", code)
+                val clip = ClipData.newPlainText("家庭邀请码", code)
                 if (Build.VERSION.SDK_INT >= 33) clip.description.extras = PersistableBundle().apply {
                     putBoolean("android.content.extra.IS_SENSITIVE", true)
                 }

@@ -29,7 +29,7 @@ def test_report_sends_access_reason_header_and_weather_only_city_id():
         def __enter__(self): return self
         def __exit__(self, *_): pass
         def read(self): return json.dumps({'text': '交流观察线索'}).encode()
-    with patch('niannian_desktop.api.urlopen', return_value=Response()) as opened:
+    with patch.object(client._opener, 'open', return_value=Response()) as opened:
         client.weekly_report('family', 'elder', '2026-10-19', 'FAMILY_CHECK_IN')
         assert opened.call_args.args[0].get_header('X-access-reason') == 'FAMILY_CHECK_IN'
         client.weather_current(1816670)

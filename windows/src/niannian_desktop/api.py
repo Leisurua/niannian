@@ -6,13 +6,13 @@ import threading
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlparse, urlunparse
-from urllib.request import Request, urlopen, build_opener, HTTPRedirectHandler
+from urllib.request import Request, build_opener, HTTPRedirectHandler
 from uuid import uuid4
 
 APP_VERSION = "0.1.0"
 
 
-class NoAccountRedirect(HTTPRedirectHandler):
+class NoApiRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
@@ -82,6 +82,7 @@ class ApiClient:
 
     def __init__(self, base_url: str, timeout: float = 6.0):
         self.base_url = normalize_base_url(base_url)
+        self._opener = build_opener(NoApiRedirect())
         self.timeout = timeout
         self.access_token: str | None = None
         self.refresh_token: str | None = None
@@ -102,8 +103,11 @@ class ApiClient:
         idempotency_key: str | None = None,
         access_reason: str | None = None,
         binary_output=None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
         extra = {'access_reason': access_reason} if access_reason is not None else {}
+        if expected_version is not None:
+            extra['expected_version'] = expected_version
         if binary_output is not None:
             extra['binary_output'] = binary_output
         with self._request_lock:
@@ -129,7 +133,7 @@ class ApiClient:
                         self.clear_session()
                     raise
 
-    def _exchange(self, method, path, *, body=None, auth=True, idempotency_key=None, access_reason=None, binary_output=None):
+    def _exchange(self, method, path, *, body=None, auth=True, idempotency_key=None, access_reason=None, binary_output=None, expected_version=None):
         self._check_optional_api(path)
         headers = {"Accept": "application/json", "User-Agent": f"NianNian-Windows/{APP_VERSION}"}
         data = None
@@ -140,6 +144,8 @@ class ApiClient:
             if not self.access_token:
                 raise ClientError("尚未登录。")
             headers["Authorization"] = "Bearer " + self.access_token
+        if expected_version is not None:
+            headers["If-Match"] = str(expected_version)
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
         if access_reason is not None:
@@ -148,9 +154,7 @@ class ApiClient:
             headers['X-Access-Reason'] = access_reason
         request = Request(self.base_url + path, data=data, headers=headers, method=method)
         try:
-            account = path in ('/v1/me/export', '/v1/me/deletion', '/v1/account-deletions/lookup')
-            open_request = build_opener(NoAccountRedirect()).open if account else urlopen
-            with open_request(request, timeout=120 if binary_output is not None else self.timeout) as response:
+            with self._opener.open(request, timeout=120 if binary_output is not None else self.timeout) as response:
                 if binary_output is not None:
                     maximum = 1025 * 1024 * 1024
                     length = response.headers.get('Content-Length')
@@ -208,20 +212,29 @@ class ApiClient:
     def weather_current(self, city_id: int) -> dict[str, Any]:
         return self._request('GET', '/v1/weather/current?' + urlencode({'city_id': city_id}))
 
-    def report_subjects(self, family_id: str) -> list[dict[str, Any]]:
-        if self.login_kind == 'elder':
-            return [self.user] if self.user else []
-        items, cursor = [], None
+    def _paged_items(self, path: str) -> list[dict[str, Any]]:
+        items, seen = [], set()
+        query = {"limit": 100}
         while True:
-            result = self._request('GET', f'/v1/families/{quote(family_id)}/members?limit=100' + ('&cursor=' + quote(cursor) if cursor else ''))
-            items.extend(dict(id=row['user_id'], display_name=row.get('display_name') or '长辈')
-                for row in result.get('items', []) if row['role'] == 'ELDER' and row['status'] == 'ACTIVE')
-            if not result.get('page', {}).get('has_more'):
+            result = self._request("GET", path + "?" + urlencode(query))
+            items.extend(result.get("items", []))
+            page = result.get("page", {})
+            if not page.get("has_more"):
                 return items
-            next_cursor = result['page'].get('next_cursor')
-            if not next_cursor or next_cursor == cursor:
-                raise NetworkError('成员分页未向前推进。')
-            cursor = next_cursor
+            cursor = page.get("next_cursor")
+            if not cursor or cursor in seen:
+                raise NetworkError("列表分页未向前推进，请刷新。")
+            seen.add(cursor)
+            query["cursor"] = cursor
+
+    def list_members(self, family_id: str) -> list[dict[str, Any]]:
+        return self._paged_items(f"/v1/families/{quote(family_id, safe='')}/members")
+
+    def report_subjects(self, family_id: str) -> list[dict[str, Any]]:
+        if self.login_kind == "elder":
+            return [self.user] if self.user else []
+        return [dict(id=row["user_id"], display_name=row.get("display_name") or "长辈")
+                for row in self.list_members(family_id) if row["role"] == "ELDER" and row["status"] == "ACTIVE"]
 
     def weekly_report(self, family_id: str, owner: str, week: str, reason: str | None = None) -> dict[str, Any]:
         return self._request('GET', '/v1/reports/weekly?' + urlencode(dict(family_id=family_id,
@@ -287,14 +300,21 @@ class ApiClient:
             self._pending_message = None
             return result
 
-    def login(self, identifier: str | None = None, *, device_name: str | None = None) -> dict[str, Any]:
+    def login(self, identifier: str | None = None, *, device_name: str | None = None, password: str | None = None) -> dict[str, Any]:
+        if password is not None:
+            target = urlparse(self.base_url)
+            if target.scheme != "https" and target.hostname not in ("localhost", "127.0.0.1", "::1"):
+                raise ClientError("个人账号登录需要 HTTPS 或本机回环地址。")
+            if not identifier or not password:
+                raise ClientError("请输入账号和密码。")
         self.clear_session()
         result = self._request(
             "POST",
             "/v1/auth/login",
             auth=False,
             body={
-                "credential": {"type": "DEMO", "identifier": identifier or self.default_identifier},
+                "credential": ({"type": "DEMO", "identifier": identifier or self.default_identifier} if password is None
+                               else {"type": "PASSWORD", "identifier": identifier, "proof": password}),
                 "device": {
                     "device_id": self.login_device_id,
                     "name": device_name or self.default_device_name,
@@ -308,7 +328,7 @@ class ApiClient:
         return result
 
     def list_families(self) -> list[dict[str, Any]]:
-        return list(self._request("GET", "/v1/families?limit=100").get("items", []))
+        return self._paged_items("/v1/families")
 
     def list_messages(self, box: str, after_sequence: int = 0) -> list[dict[str, Any]]:
         items = []

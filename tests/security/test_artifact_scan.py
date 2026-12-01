@@ -62,16 +62,13 @@ class ArtifactScanTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("NIANNIAN_REQUIRE_APKS") == "1", "APK scan is opt-in after a build")
     def test_built_apks_contain_no_secret_patterns(self) -> None:
-        apks = [
-            apk
-            for app in ("app-elder", "app-family")
-            for apk in (ROOT / "android" / app / "build" / "outputs" / "apk" / "demo" / "debug").glob("*.apk")
-        ]
-        if not apks:
-            if os.environ.get("NIANNIAN_REQUIRE_APKS") == "1":
-                self.fail("Android gate requires rebuilt APKs; an empty scan cannot pass")
-            self.skipTest("No APKs built yet")
-        self.assertEqual(len(apks), 2, "Build one Demo Debug APK per app before scanning")
+        output_root = os.environ.get("NIANNIAN_BUILD_ROOT")
+        apks = []
+        for app in ("app-elder", "app-family"):
+            directory = Path(output_root) / app if output_root else ROOT / "android" / app / "build"
+            variants = list((directory / "outputs" / "apk" / "demo" / "debug").glob("*.apk"))
+            self.assertEqual(len(variants), 1, f"Build exactly one Demo Debug APK for {app} before scanning")
+            apks.extend(variants)
         secret_patterns = tuple(re.compile(pattern.pattern.encode("ascii")) for pattern in PATTERNS)
         for apk in apks:
             with zipfile.ZipFile(apk) as package:

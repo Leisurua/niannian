@@ -38,6 +38,11 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._reply(404, {"error": {"code": "NOT_FOUND", "message": "不存在"}, "request_id": "r404"})
 
+    def do_PATCH(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        Handler.requests.append({"path": self.path, "version": self.headers.get("If-Match"), "body": body})
+        self._reply(200, {})
+
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(length) or b"{}")
@@ -103,6 +108,21 @@ class ApiClientTests(unittest.TestCase):
         with self.assertRaises(ClientError):
             client.send_text_to_role("虚构文本")
         self.assertEqual(len(Handler.requests), before)
+
+    def test_personal_login_contract_and_transport(self):
+        client = NianNianClient(self.url)
+        client.login("fictional_owner", password="local-test-proof")
+        self.assertEqual(Handler.requests[-1]["body"]["credential"],
+                         {"type": "PASSWORD", "identifier": "fictional_owner", "proof": "local-test-proof"})
+        with self.assertRaises(ClientError):
+            NianNianClient("http://example.invalid").login("fictional_owner", password="local-test-proof")
+
+    def test_update_member_sends_original_version(self):
+        client = NianNianClient(self.url)
+        client.login()
+        client.update_member("family-1", {"id": "member-1", "version": 12}, {"role": "CAREGIVER"})
+        self.assertEqual(Handler.requests[-1], {"path": "/v1/families/family-1/members/member-1",
+                         "version": "12", "body": {"role": "CAREGIVER"}})
 
     def test_api_error_is_human_readable(self):
         client = NianNianClient(self.url)

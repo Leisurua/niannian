@@ -116,7 +116,9 @@ class RedactedStreamHandler(logging.StreamHandler):
 
     def flush(self) -> None:
         try:
-            super().flush()
+            # A capture stream can close before logging.shutdown() runs.
+            if not getattr(self.stream, "closed", False):
+                super().flush()
         except BaseException:
             # logging.shutdown() flushes handlers outside emit/excepthook.
             # Its atexit failure would otherwise expose the sink exception.

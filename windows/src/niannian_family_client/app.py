@@ -10,6 +10,7 @@ from niannian_desktop.lifecycle import DesktopLifecycle
 from niannian_desktop.account import open_account
 from niannian_desktop.insights import InsightsPanel
 
+from .members import MembersPanel, ROLES
 from .api import ApiError, ClientError, NetworkError, NianNianClient
 
 BG = "#F5F3EE"
@@ -82,6 +83,8 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
         self.tabs.add(self.message_tab, text=" 消息 ")
         self._build_connect_tab()
         ttk.Button(self.connect_tab, text="本人数据管理 / 删除回执", command=lambda: open_account(self)).pack(fill="x")
+        self.members_panel = MembersPanel(self.tabs, self)
+        self.tabs.insert(self.message_tab, self.members_panel, text=" 家庭成员 ")
         self._build_family_tab()
         self._build_message_tab()
         self.insights = InsightsPanel(self.tabs, self)
@@ -117,6 +120,13 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
         ttk.Button(row, text="登录演示子女", style="Accent.TButton", command=self.login).pack(side="left", padx=8)
         ttk.Button(row, text="退出登录", command=self.logout).pack(side="left")
         ttk.Label(left, text="演示账号：demo-child（仅 Mock 环境可用）", style="Muted.TLabel").pack(anchor="w", pady=(16, 0))
+        self.username_var = tk.StringVar()
+        self.password_var = tk.StringVar()
+        ttk.Label(left, text="个人账号", style="Card.TLabel").pack(anchor="w", pady=(10, 0))
+        ttk.Entry(left, textvariable=self.username_var).pack(fill="x")
+        ttk.Label(left, text="密码", style="Card.TLabel").pack(anchor="w")
+        ttk.Entry(left, textvariable=self.password_var, show="●").pack(fill="x")
+        ttk.Button(left, text="登录个人账号", command=lambda: self.login(personal=True)).pack(anchor="w")
         self.identity_label = ttk.Label(left, text="当前未登录", style="Card.TLabel")
         self.identity_label.pack(anchor="w", pady=(6, 0))
 
@@ -145,11 +155,14 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
         self.family_list.bind("<<ListboxSelect>>", self._family_selected)
 
         ttk.Label(right, text="设备与邀请", style="CardTitle.TLabel").pack(anchor="w")
-        ttk.Label(right, text="先选择家庭，再注册本机或生成老人端邀请。", style="Muted.TLabel").pack(anchor="w", pady=(4, 10))
+        ttk.Label(right, text="为当前家庭注册设备，或选择要邀请的成员角色。", style="Muted.TLabel").pack(anchor="w", pady=(4, 10))
         buttons = ttk.Frame(right, style="Card.TFrame")
         buttons.pack(fill="x")
         ttk.Button(buttons, text="注册本机为子女端", command=self.register_device).pack(side="left")
-        ttk.Button(buttons, text="生成老人端邀请", command=self.create_elder_invite).pack(side="left", padx=8)
+        self.invite_role = ttk.Combobox(buttons, values=list(ROLES), state="readonly", width=10)
+        self.invite_role.current(0)
+        self.invite_role.pack(side="left", padx=(8, 0))
+        ttk.Button(buttons, text="生成邀请码", command=self.create_member_invite).pack(side="left", padx=8)
         self.binding_label = ttk.Label(right, text="本会话尚未绑定设备", style="Muted.TLabel")
         self.binding_label.pack(anchor="w", pady=(10, 6))
         self.invite_text = tk.Text(right, height=5, bg="#FAFBF9", fg=INK, relief="flat", font=("Consolas", 9), wrap="word")
@@ -219,6 +232,7 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
                     self._clear_message_view()
                 else:
                     if isinstance(value, ApiError) and value.status in (403, 404):
+                        self.members_panel.reset()
                         self._clear_message_view()
                     self._show_error(value)
                 if self.client and not self.client.access_token:
@@ -232,6 +246,8 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
             self.message_tree.delete(item)
 
     def _reset_session_view(self):
+        self.members_panel.reset()
+        self.password_var.set("")
         self.families = []
         self.selected_family_id = None
         self._clear_message_view()
@@ -279,7 +295,7 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
 
         self._run("连接检查", operation, success)
 
-    def login(self) -> None:
+    def login(self, personal=False) -> None:
         if getattr(self, 'client', None) and self.client.access_token:
             self._show_error(ClientError('请先退出当前登录，再登录其他服务器。'))
             return
@@ -288,9 +304,15 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
         selector = getattr(self, 'demo_identity', None)
         identifier = selector.get() if selector is not None else 'demo-child'
 
+        password = None
+        if personal:
+            identifier = self.username_var.get().strip()
+            password = self.password_var.get()
+            self.password_var.set("")
+
         def operation() -> tuple[NianNianClient, dict[str, Any]]:
             client = NianNianClient(base_url)
-            return client, client.login(identifier)
+            return client, (client.login(identifier, password=password) if personal else client.login(identifier))
 
         def success(result: tuple[NianNianClient, dict[str, Any]]) -> None:
             self.client, payload = result
@@ -314,9 +336,12 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
             for item in items:
                 self.family_list.insert("end", f"{item.get('name', '未命名家庭')}  ·  {item.get('role', '-')}")
             if items:
-                self.family_list.selection_set(0)
+                selected = next((i for i, row in enumerate(items) if row["id"] == self.selected_family_id), 0)
+                self.family_list.selection_set(selected)
                 self._family_selected()
             else:
+                self.members_panel.reset()
+                self.invite_text.delete("1.0", "end")
                 self.selected_family_id = None
                 client.binding = None
                 self._stop_polling()
@@ -353,7 +378,11 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
         selection = self.family_list.curselection()
         if not selection or selection[0] >= len(self.families):
             return
-        self.selected_family_id = str(self.families[selection[0]]["id"])
+        fid = str(self.families[selection[0]]["id"])
+        if fid != self.selected_family_id:
+            self.members_panel.reset()
+            self.invite_text.delete("1.0", "end")
+        self.selected_family_id = fid
         if self.client and self.client.binding and self.client.binding.get('family_id') != self.selected_family_id:
             self.client.binding = None
             self._stop_polling()
@@ -392,7 +421,7 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
 
         self._run("刷新设备", self.client.list_devices, success)
 
-    def create_elder_invite(self) -> None:
+    def create_member_invite(self) -> None:
         try:
             client = self._require_client()
             family_id = self.selected_family_id or ""
@@ -402,12 +431,14 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
             self._show_error(exc)
             return
 
+        role = ROLES[self.invite_role.get()]
+        self.invite_text.delete("1.0", "end")
         def success(invite: dict[str, Any]) -> None:
             self.invite_text.delete("1.0", "end")
             self.invite_text.insert("1.0", str(invite["token"]))
-            self._log("老人端邀请已生成，有效期 1 小时；令牌只应交给测试老人端。")
+            self._log(f"邀请码已生成，请在 {invite['expires_at']} 前交给受邀家人。")
 
-        self._run("生成邀请", lambda: client.create_invitation(family_id), success)
+        self._run("生成邀请", lambda: client.create_invitation(family_id, role), success)
 
     def copy_invite(self) -> None:
         token = self.invite_text.get("1.0", "end").strip()

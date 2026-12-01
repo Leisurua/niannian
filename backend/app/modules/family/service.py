@@ -259,10 +259,14 @@ async def member_detail(db: AsyncSession, actor: Identity, family_id: UUID, memb
 
 async def update_member(db: AsyncSession, actor: Identity, family_id: UUID, member_id: UUID,
                         body, expected: int, request_id: str) -> dict:
-    await context(db, actor.user_id, family_id, admin=True)
+    family, _ = await context(db, actor.user_id, family_id, admin=True)
     member = await db.scalar(select(FamilyMember).where(FamilyMember.id == member_id, FamilyMember.family_id == family_id))
     if not member:
         raise AppError("FAMILY_MEMBER_NOT_FOUND", "成员不存在或无权查看。", 404)
+    if member.user_id == family.created_by_user_id and actor.user_id != member.user_id:
+        raise AppError("PERMISSION_DENIED", "只有家庭创建者本人可以更改自己的成员资料。", 403)
+    if body.status == "REVOKED" and member.user_id == actor.user_id:
+        raise AppError("FAMILY_MEMBER_STATE_INVALID", "请使用本人退出操作。", 409)
     if expected != version(member):
         raise AppError("ETAG_MISMATCH", "信息已变化，请刷新后重试。", 409)
     if not body.model_fields_set or any(getattr(body, key) is None for key in body.model_fields_set):
@@ -284,7 +288,7 @@ async def update_member(db: AsyncSession, actor: Identity, family_id: UUID, memb
         member.permission_codes = dict.fromkeys(body.permission_codes, True)
     member.updated_at = max(utcnow(), member.updated_at + timedelta(microseconds=1))
     await audit.record(db, actor.user_id, "FAMILY_MEMBER_UPDATED", "FAMILY_MEMBER", member.id, family_id, request_id)
-    names = await display_names(db, [member.user_id])
+    names = await display_names(db, [member.user_id]) if member.status == "ACTIVE" else {}
     return member_view(member, names.get(member.user_id, ""))
 
 

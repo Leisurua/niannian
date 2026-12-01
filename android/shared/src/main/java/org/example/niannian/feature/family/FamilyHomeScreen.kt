@@ -83,7 +83,7 @@ internal fun FamilyDesignHome(state: CompanionState, model: CompanionModel, mode
                         if (tab == 3) FamilyAccountActions(state, model, version, accountData)
                     } else if (!linked) {
                         PageTitle(names[tab])
-                        NianNianEmptyState("还没有连接家庭", "创建家庭后可生成邀请码，由长辈本人核对加入。", orb = true)
+                        NianNianEmptyState("还没有连接家庭", "可以创建家庭，也可以输入家人发来的邀请码。", orb = true)
                         FamilyMembership(state, model, true)
                         AccountMessages(state, model)
                         if (tab == 3) FamilyAccountActions(state, model, version, accountData)
