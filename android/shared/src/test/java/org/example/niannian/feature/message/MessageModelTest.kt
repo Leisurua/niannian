@@ -56,6 +56,38 @@ class MessageModelTest {
         model.clear()
     }
 
+    @Test fun backgroundSyncKeepsChildComposerEnabledAndDoesNotDropSend() =
+        verifyBackgroundSync(elder = false, user = "child", recipientRole = "ELDER")
+
+    @Test fun backgroundSyncKeepsElderComposerEnabledAndDoesNotDropReply() =
+        verifyBackgroundSync(elder = true, user = "elder", recipientRole = "CHILD")
+
+    private fun verifyBackgroundSync(elder: Boolean, user: String, recipientRole: String) = runBlocking {
+        val gateway = Gateway()
+        val model = MessageModel(gateway, elder, this)
+        val releaseSync = CompletableDeferred<Unit>()
+        try {
+            gateway.wait = releaseSync
+            model.bind("family", user)
+            yield(); yield()
+            assertEquals("family", gateway.registered)
+            assertFalse(model.state.value.busy)
+
+            model.send("同步期间发送")
+            yield()
+            assertTrue(model.state.value.busy)
+            assertEquals("", gateway.sent)
+
+            releaseSync.complete(Unit)
+            yield(); yield()
+            assertEquals("family:$recipientRole:同步期间发送", gateway.sent)
+            assertEquals(1, model.state.value.sentVersion)
+            assertFalse(model.state.value.busy)
+        } finally {
+            model.clear()
+        }
+    }
+
     @Test fun homeAndComposerShareOneBindingWithoutResettingDeliveryOrSendState() = runBlocking {
         val gateway = Gateway(); val model = MessageModel(gateway, false, this)
         model.bind("family", "child"); yield(); yield()

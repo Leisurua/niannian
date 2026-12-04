@@ -31,7 +31,7 @@ fun MessagePanel(model: MessageModel, family: String, user: String, elder: Boole
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("家人留言", fontSize = 24.sp)
-            Text("前台每 3 秒同步，离线后重新连接可补收。已读需要本人点击确认。")
+            Text("前台自动同步，离线后重新连接可补收。已读需要本人点击确认。")
             OutlinedTextField(draft, { draft = it.take(2000) }, modifier = Modifier.fillMaxWidth(),
                 label = { Text(if (elder) "给子女回复" else "给长辈留言") }, enabled = !state.busy)
             Button(onClick = { model.send(draft) }, enabled = !state.busy && draft.isNotBlank(),
