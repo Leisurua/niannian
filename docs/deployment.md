@@ -91,7 +91,7 @@ Linux Compose 从忽略提交的 `infra/linux/.env` 读取同一组 LLM 配置�
 
 Android 老人端用个人账号登录并加入家庭，点击“开始聊天”，输入文字后发送。连接后的聊天卡片显示“AI 对话”或“Mock 演示”；成功回复后可继续第二轮，停止会取消等待，失败可重新编辑上一条。断线不会自动重发，重连后需重新说明话题；回顾仍需单独授权。
 
-含 Vosk 中文模型的老人端在本机转写，普通包使用设备的中文识别服务。回复使用系统 TTS，无须配置后端 ASR/TTS 密钥。在“用于我与念念的交流”中允许语音处理，再点“点击说话”并允许麦克风。看到“您说，我在听”后开始说话，说完等自动识别或点“说完了”，转写自动提交现有 LLM，回复显示并朗读。“停止”取消当前识别、请求或播放。“打断并说话”停播后开始新输入。支持“再说一遍”“说慢一点”“关闭朗读”，音量使用手机音量键。识别、朗读或权限不可用时保留文字入口，数据边界见 [安全说明](security.md)。真机收音、扬声器输出和设备引擎兼容性尚待验证。
+含 Vosk 中文模型的老人端在本机转写，普通包使用设备的中文识别服务。回复使用系统 TTS，无须配置后端 ASR/TTS 密钥。在“用于我与念念的交流”中允许语音处理，再点“点击说话”并允许麦克风。看到“您说，我在听”后开始说话，说完等自动识别或点“说完了”，转写自动提交现有 LLM，回复显示并朗读。“停止”取消当前识别、请求或播放。“打断并说话”停播后开始新输入。支持“再说一遍”“说慢一点”“关闭朗读”，音量使用手机音量键。识别、朗读或权限不可用时保留文字入口，数据边界见 [安全说明](security.md)。真实语音对话、打断和重播的真机验收见 [路线图](roadmap.md#真实陪伴主线)，设备引擎兼容性按目标机型核查。
 
 ## 在线主动陪伴
 
@@ -164,7 +164,7 @@ AVATAR_RENDER_TIMEOUT=300
 
 当前选用 `doubao-seedream-5-0-pro-260628`，调用 `/images/generations`，上传照片为 Base64 Data URI，请求正方形 `1024x1024` JPEG、`response_format=b64_json`。服务端抠图后整理为 THA3 输入，保留透明背景。任务保留内容审核、访问权限、配额、供应商异常及连接中断的错误码；不保存供应商返回的原始错误文本。参数见 [Seedream 5.0 pro 官方说明](https://docs.volcengine.com/docs/ark/seedream-5-0-pro?lang=zh)。本地未填密钥时保持 `AVATAR_GENERATION_ENABLED=false`；填入方舟 API Key 后改为 true，并重启相关服务。不要复用聊天 LLM 的密钥，也不要把密钥发到聊天中。
 
-2026-10-27 已用[公开 Grace Hopper 肖像](https://commons.wikimedia.org/wiki/File:Grace_Hopper.jpg)完成一次真实豆包图生图（约 85 秒），再抠图并以 GPU THA3 生成四态包；原图为 James S. Davis 摄、美国海军公开作品，结果为 AI 改编测试素材，不随 APK 分发。动漫检测未找到人脸时，回退到 OpenCV 正面检测和局部对比度校正。可把 [OpenCV 的 YuNet 权重](https://huggingface.co/opencv/opencv_zoo/blob/d4938dfc9d4ec5d098bfa33e98b3f3345a236586/models/face_detection_yunet/face_detection_yunet_2023mar.onnx)下载到同一 `preprocess/` 目录，文件名为 `face_detection_yunet_2023mar.onnx`，SHA-256 为 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`。YuNet 在前面的检测均无结果时本机运行。多人、无脸、定位和抠图失败使用不同错误码。Android 真机上传、选择器返回和确认启用尚待联测。
+2026-10-27 已用[公开 Grace Hopper 肖像](https://commons.wikimedia.org/wiki/File:Grace_Hopper.jpg)完成一次真实豆包图生图（约 85 秒），再抠图并以 GPU THA3 生成四态包；原图为 James S. Davis 摄、美国海军公开作品，结果为 AI 改编测试素材，不随 APK 分发。动漫检测未找到人脸时，回退到 OpenCV 正面检测和局部对比度校正。可把 [OpenCV 的 YuNet 权重](https://huggingface.co/opencv/opencv_zoo/blob/d4938dfc9d4ec5d098bfa33e98b3f3345a236586/models/face_detection_yunet/face_detection_yunet_2023mar.onnx)下载到同一 `preprocess/` 目录，文件名为 `face_detection_yunet_2023mar.onnx`，SHA-256 为 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`。YuNet 在前面的检测均无结果时本机运行。多人、无脸、定位和抠图失败使用不同错误码。手机照片制作的验收范围见 [路线图](roadmap.md#真实陪伴主线)。
 
 API 和两个 worker 使用相同数据库、私有存储、签名密钥和图像配置。还需将 `.env.example` 中五个路径项设为 GPU 主机的绝对路径，分别指向 `venv/Scripts/python.exe`、`upstream/`、`models/separable_float/`、`preprocess/lbpcascade_animeface.xml`、`preprocess/`。u2netp 支持位于该目录下的 `u2netp.onnx` 或 `models/u2netp/u2netp.onnx`。保存后重启 API/worker，并执行迁移。
 
@@ -204,7 +204,7 @@ Windows GPU 主机可通过 [渲染启动脚本](../infra/windows/start-avatar-w
 
 已有 ZIP 文件可通过同一面板的“导入角色包（ZIP）”打开系统文件选择器，须先在“家庭与授权设置 → 用于我与念念的交流”允许“数字人形象”。“删除本机形象并恢复默认”仅删除手机副本，服务端资源使用任务取消按钮删除。授权与本机副本处理见 [安全说明](security.md#tha3-本机形象)。
 
-THA3 代码为 MIT，模型权重为 CC BY 4.0；上游示例角色有各自许可，其中 Lambda 角色为 CC BY-NC 4.0。本地验证用 Lambda，示例包仅作非商业评估，不随 APK 分发；正式部署换用有权使用的立绘，并填写对应的归属及许可。详情见[上游素材说明](https://github.com/pkhungurn/talking-head-anime-3-demo/blob/main/data/images/README.md)。真实模型已生成角色包，Android 文件选择器、Keystore 及完整语音交互仍需指定真机验证。
+THA3 代码为 MIT，模型权重为 CC BY 4.0；上游示例角色有各自许可，其中 Lambda 角色为 CC BY-NC 4.0。本地验证用 Lambda，示例包仅作非商业评估，不随 APK 分发；正式部署换用有权使用的立绘，并填写对应的归属及许可。详情见[上游素材说明](https://github.com/pkhungurn/talking-head-anime-3-demo/blob/main/data/images/README.md)。真实模型已生成角色包，本机角色包导入的 Android 文件选择器和 Keystore 仍需指定真机验证。
 
 ## Android
 
