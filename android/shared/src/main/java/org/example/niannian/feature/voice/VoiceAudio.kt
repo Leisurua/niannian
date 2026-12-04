@@ -28,9 +28,10 @@ internal class PcmBuffer(private val capacityBytes: Long = 24_000L * 2 * 300) {
         true
     }
 
-    fun read(output: ByteArray): Int = lock.withLock {
+    fun read(output: ByteArray, minimumPendingBytes: Long = 1L): Int = lock.withLock {
+        require(minimumPendingBytes in 1..capacityBytes)
         var remaining = TimeUnit.SECONDS.toNanos(15)
-        while (pending.size == 0L && !ended) {
+        while (pending.size < minimumPendingBytes && !ended) {
             check(remaining > 0) { "Audio timeout" }
             remaining = readable.awaitNanos(remaining)
         }
@@ -51,6 +52,10 @@ internal class PcmBuffer(private val capacityBytes: Long = 24_000L * 2 * 300) {
 
 /** In-memory PCM only; bounded buffers, cancellation invalidates late callbacks. */
 class PcmPlayer {
+    private companion object {
+        const val STARTUP_BUFFER_BYTES = 24_000L * 2 * 400 / 1000
+    }
+
     private class Playback(val failed: (String) -> Unit) {
         val buffer = PcmBuffer()
         var track: AudioTrack? = null
@@ -79,22 +84,26 @@ class PcmPlayer {
                 }
                 val data = ByteArray(8192)
                 var playing = false
-                var announced = false
                 var written = 0L
                 while (playback === session) {
-                    val size = session.buffer.read(data)
+                    val starting = !playing
+                    val size = session.buffer.read(data, if (starting) STARTUP_BUFFER_BYTES else 1L)
                     if (size < 0) break
-                    if (!playing) synchronized(trackLock) {
+                    var offset = 0
+                    if (starting) synchronized(trackLock) {
                         if (playback !== session) return@Thread
+                        val primed = output.write(data, 0, size, AudioTrack.WRITE_NON_BLOCKING)
+                        check(primed >= 0)
+                        offset = primed
+                        written += primed / 2
                         output.play()
                         playing = true
                     }
-                    var offset = 0
                     while (offset < size && playback === session) {
                         val count = output.write(data, offset, size - offset, AudioTrack.WRITE_BLOCKING)
                         check(count > 0); offset += count; written += count / 2
                     }
-                    if (!announced) { announced = true; main.post { if (playback === session) started() } }
+                    if (starting) main.post { if (playback === session) started() }
                 }
                 while (playback === session && (output.playbackHeadPosition.toLong() and 0xffffffffL) < written) Thread.sleep(20)
                 main.post { if (playback === session) { stop(); finished() } }
