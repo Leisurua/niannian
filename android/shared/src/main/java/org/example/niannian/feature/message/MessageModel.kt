@@ -29,10 +29,11 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
     private var generation = 0
     private var registered = false
     private var operation: Job? = null
+    private var refreshJob: Job? = null
     private var polling: Job? = null
 
     fun clear() {
-        generation++; operation?.cancel(); polling?.cancel()
+        generation++; operation?.cancel(); refreshJob?.cancel(); polling?.cancel()
         registered = false; current.value = MessageState()
     }
 
@@ -48,18 +49,32 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
         current.value = current.value.copy(busy = true)
         operation = tasks.launch {
             try {
-                if (!registered) { gateway.register(family); if (stamp != generation) return@launch; registered = true }
-                work(stamp, family)
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) {
-                if (stamp == generation) {
-                    registered = false
-                    if (error is ApiFailure && error.status == 401) polling?.cancel()
-                    current.value = current.value.copy(items = emptyList(), loaded = false, error =
-                        if (error is ApiFailure || error is IllegalArgumentException) error.message.orEmpty()
-                        else "连接未完成，恢复后会自动补收。发送结果未确认时，请保留原内容重试。")
-                }
+                refreshJob?.join()
+                runAction(stamp, family) { work(stamp, family) }
             } finally { if (stamp == generation) current.value = current.value.copy(busy = false) }
+        }
+    }
+
+    private suspend fun runAction(stamp: Int, family: String, work: suspend () -> Unit) {
+        if (stamp != generation) return
+        try {
+            if (!registered) {
+                gateway.register(family)
+                if (stamp != generation) return
+                registered = true
+            }
+            work()
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) {
+            if (stamp != generation) return
+            registered = false
+            if (error is ApiFailure && error.status == 401) {
+                polling?.cancel()
+                operation?.cancel()
+            }
+            current.value = current.value.copy(items = emptyList(), loaded = false, error =
+                if (error is ApiFailure || error is IllegalArgumentException) error.message.orEmpty()
+                else "连接未完成，恢复后会自动补收。发送结果未确认时，请保留原内容重试。")
         }
     }
 
@@ -85,7 +100,12 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
             loaded = true, error = "")
     }
 
-    fun refresh() = action { stamp, family -> load(stamp, family) }
+    fun refresh() {
+        val state = current.value
+        if (state.busy || state.family.isBlank() || refreshJob?.isActive == true) return
+        val stamp = generation
+        refreshJob = tasks.launch { runAction(stamp, state.family) { load(stamp, state.family) } }
+    }
 
     fun send(text: String) = action { stamp, family ->
         val clean = text.trim()
