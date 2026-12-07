@@ -83,8 +83,22 @@ class ReminderLedger(private val store: ReminderStore, private val clock: () -> 
                     .put("version", r.getLong("version")).put("scheduled_at", occurrence.scheduledAt.toString())
                     .put("status", "PENDING").put("source", "OFFLINE").put("presented", false)
                 if (known != null && !item.has("action")) {
-                    item.put("status", known.getString("feedback_status")).put("source", known.getString("source"))
-                    if (known.has("next_due_at")) item.put("next_due_at", known.getString("next_due_at"))
+                    val status = known.getString("feedback_status")
+                    val feedbackAt = known.optString("feedback_at")
+                    val previousFeedbackAt = item.optString("server_feedback_at")
+                    val nextDueAt = known.optString("next_due_at")
+                    val newSnooze = when (status) {
+                        "LATER" -> nextDueAt.isNotEmpty() && parseApiInstant(nextDueAt) !=
+                            item.optString("next_due_at").takeIf { it.isNotEmpty() }?.let(::parseApiInstant)
+                        // The worker clears next_due_at at delivery time but retains feedback_at.
+                        "PENDING" -> feedbackAt.isNotEmpty() && feedbackAt != previousFeedbackAt &&
+                            (previousFeedbackAt.isNotEmpty() || !item.has("next_due_at"))
+                        else -> false
+                    }
+                    if (newSnooze) item.put("presented", false)
+                    item.put("status", status).put("source", known.getString("source"))
+                        .put("server_feedback_at", feedbackAt)
+                    if (nextDueAt.isNotEmpty()) item.put("next_due_at", nextDueAt)
                 }
                 occurrences.put(key, item)
             }
@@ -193,7 +207,7 @@ class ReminderLedger(private val store: ReminderStore, private val clock: () -> 
         require(parseApiInstant(result.getString("scheduled_at")) == parseApiInstant(item.getString("scheduled_at")))
         require(result.getString("feedback_status") in setOf("PENDING", "LATER", "DONE", "SKIPPED", "NO_RESPONSE"))
         require(result.getString("source") in setOf("ONLINE", "OFFLINE"))
-        item.put("source", result.getString("source"))
+        item.put("source", result.getString("source")).put("server_feedback_at", result.optString("feedback_at"))
         val next = item.optJSONObject("next_action")
         if (next != null) { item.put("action", next); item.remove("next_action") }
         else { item.put("status", result.getString("feedback_status")); item.remove("action") }
