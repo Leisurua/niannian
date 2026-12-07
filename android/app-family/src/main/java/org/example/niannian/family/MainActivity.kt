@@ -41,6 +41,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); setIntent(intent); acceptNotification(intent)
     }
+    override fun onStart() {
+        super.onStart()
+        BackgroundNotifications.schedule(applicationContext)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         AppExecutionBoundary().run {
             super.onCreate(savedInstanceState)
