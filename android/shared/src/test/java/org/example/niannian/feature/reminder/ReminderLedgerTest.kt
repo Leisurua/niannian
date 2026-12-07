@@ -1,6 +1,7 @@
 package org.example.niannian.feature.reminder
 
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -99,6 +100,41 @@ class ReminderLedgerTest {
         now = now.plusSeconds(600)
         assertEquals(due, restarted.notificationCandidates())
     }
+    @Test fun serverSnoozeRearmsOnceAndSurvivesWorkerPromotion() = runBlocking {
+        val ledger = ready()
+        val key = first(ledger.snapshot())
+        ledger.recordNotificationSubmission(listOf(key))
+        val feedbackAt = now.toString()
+        val deferred = now.plusSeconds(60)
+        val later = ack("LATER").put("feedback_at", feedbackAt).put("next_due_at", deferred.toString())
+        ledger.refresh("family", "elder", listOf(rule().put("executions", JSONArray().put(later))))
+        assertEquals(deferred, ledger.nextCheckAt())
+        assertTrue(ledger.notificationCandidates().isEmpty())
+        now = deferred
+        assertEquals(listOf(key), ledger.notificationCandidates())
+        ledger.recordNotificationSubmission(listOf(key))
+        ledger.refresh("family", "elder", listOf(rule().put("executions", JSONArray().put(later))))
+        assertTrue(ledger.notificationCandidates().isEmpty())
+        val triggered = ack("PENDING").put("feedback_at", feedbackAt).put("triggered_at", now.toString())
+        ledger.refresh("family", "elder", listOf(rule().put("executions", JSONArray().put(triggered))))
+        assertTrue(ledger.notificationCandidates().isEmpty())
+    }
+
+    @Test fun serverSnoozeCanFirstBeSeenAfterItIsDue() = runBlocking {
+        val ledger = ready()
+        val key = first(ledger.snapshot())
+        ledger.recordNotificationSubmission(listOf(key))
+        val feedbackAt = now.toString()
+        now = now.plusSeconds(60)
+        val triggered = ack("PENDING").put("feedback_at", feedbackAt).put("triggered_at", now.toString())
+        val rules = listOf(rule().put("executions", JSONArray().put(triggered)))
+        ledger.refresh("family", "elder", rules)
+        assertEquals(listOf(key), ledger.notificationCandidates())
+        ledger.recordNotificationSubmission(listOf(key))
+        ledger.refresh("family", "elder", rules)
+        assertTrue(ledger.notificationCandidates().isEmpty())
+    }
+
     @Test fun offlineSnoozeThenDoneKeepsBothKeysAndFinalLocalFeedback() = runBlocking {
         val store = EphemeralReminderStore(); val ledger = ready(store)
         val key = first(ledger.snapshot())
