@@ -274,6 +274,8 @@ API 和 worker 同时配置 `CONTACT_ENCRYPTION_KEY`（用 `python -c "from cryp
 
 服务端有独立的秒级通知派发循环，沿用当前授权、免打扰、租约和失败处理。普通关注线索可使用 IN_APP/PUSH；SMS/PHONE 仍限于既定风险/身体不适策略。ntfy 提示点击后通过 `niannian-family://notification/<notification-id>/<recipient-id>` 打开家属端，再核验账号和服务端授权后显示事件；链接不含令牌，不自动处理事件。Android 的 15 分钟定期收件用于补拉，不是及时推送的等待周期。系统省电、断网和关闭 ntfy 仍可能影响送达，不能承诺紧急通信。
 
+小米澎湃 OS 上若应用内收件正常、锁屏补拉失败，检查对应家属端的「后台自启动」和 Android 电池优化豁免。ADB 排查时，在 `dumpsys jobscheduler` 中定位任务 `7301`，并检查 `AutoStartManagerService` 的 `Reject service` 或调度器的 `Restricted due to: frozen`。两项设置放行后，本机锁屏强制执行任务已收到系统通知。收件已开启时，家属端进入前台会补登记丢失的任务。 [小米后台自启动设置](https://www.mi.com/uk/support/faq/details/KA-507608/)
+
 #### Windows 免费私有 ntfy
 
 Windows 子女端可在「连接与登录」使用个人账号，地址需为 HTTPS 或本机回环。在「家庭与设备」选择家庭和受邀角色，生成单次邀请码。Android 长辈端与家属端均可输入邀请码、预览家庭与角色，再由本人确认加入。Windows「家庭成员」可刷新名册、修改角色及确认撤销资格。家庭切换或退出时清除已显示的成员。成员版本冲突时刷新后再操作。
