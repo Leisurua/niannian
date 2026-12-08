@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from app.modules.report.metrics import aggregate, classify
-from app.modules.report.service import period
+from app.modules.report.service import NOTICE, build_highlights, narrative, period
 from app.modules.weather.service import WeatherService
 from app.platform.errors import AppError
 from app.platform.identifiers import utcnow
@@ -135,3 +135,38 @@ def test_daily_forecast_rejects_invalid_or_wrong_day_data(field, value):
     payload['daily'][field] = value
     with pytest.raises(AppError, match='今日预报'):
         asyncio.run(WeatherService(transport(payload)).today(1816670))
+
+
+def test_weekly_highlights_and_concise_narrative():
+    zone = ZoneInfo('Asia/Shanghai')
+    rows = [SimpleNamespace(conversation_id=cid, occurred_at=datetime.fromisoformat(stamp), duration_seconds=60,
+        emotions=emotions, topics=topics, simulated=mock) for cid, stamp, emotions, topics, mock in [
+        ('a', '2026-10-19T06:00:00+00:00', ['HAPPY'], ['DUMPLINGS'], False),
+        ('b', '2026-10-20T06:30:00+00:00', ['HAPPY'], ['DUMPLINGS'], True),
+        ('c', '2026-10-20T07:00:00+00:00', [], [], False),
+    ]]
+    interaction = aggregate(rows, date(2026, 10, 19), date(2026, 10, 26), zone)
+    report = {
+        'current': {
+            'period': {'start': '2026-10-19', 'end_exclusive': '2026-10-26', 'timezone': 'Asia/Shanghai'},
+            'interaction': interaction,
+            'reminders': {'total': 2, 'feedback': {'DONE': 2, 'LATER': 0, 'SKIPPED': 0, 'PENDING': 0, 'NO_RESPONSE': 0}, 'average_response_seconds': 30},
+            'attention': None,
+            'missing_data': [],
+            'collection_enabled': True,
+            'generated_at': '2026-10-26T00:00:00+00:00',
+            'notice': NOTICE,
+            'methodology': '',
+        },
+        'previous': {'missing_data': []},
+        'comparison': {'sessions_delta': 1, 'turns_delta': 2, 'active_seconds_delta': 60, 'night_turns_delta': 0},
+    }
+    highlights = build_highlights(report)
+    assert highlights['active_days'] == 2
+    assert highlights['peak_day']['weekday'] == '周二'
+    assert highlights['peak_slot'] == '下午'
+    assert len(highlights['time_slots']) == 4
+    assert any('午后茶话会' in b['label'] for b in highlights['badges'])
+    report['highlights'] = highlights
+    text = narrative(report)
+    assert '交流观察线索' in text and 'Mock' in text and '█' in text

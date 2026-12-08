@@ -122,42 +122,134 @@ async def build(db, actor, fid, owner, start, end, timezone_name):
         collection_enabled=collecting, generated_at=now.isoformat(), notice=NOTICE, methodology=METHOD)
 
 
+WEEKDAYS = ('周一', '周二', '周三', '周四', '周五', '周六', '周日')
+
+
+def _weekday_label(iso_date: str) -> str:
+    return WEEKDAYS[datetime.fromisoformat(iso_date).weekday()]
+
+
+def build_highlights(report):
+    data = report['current']
+    count = data['interaction']
+    comparison = report['comparison']
+    hours = count['hourly_turns']
+    time_slots = [
+        dict(key='morning', label='上午', range='06-12', turns=sum(hours[6:12])),
+        dict(key='afternoon', label='下午', range='12-18', turns=sum(hours[12:18])),
+        dict(key='evening', label='晚间', range='18-22', turns=sum(hours[18:22])),
+        dict(key='night', label='夜间', range='22-06', turns=sum(hours[22:]) + sum(hours[:6])),
+    ]
+    active_days_list = [day for day in count['days'] if day['turns'] > 0]
+    active_days = len(active_days_list)
+    peak_day = None
+    if active_days_list:
+        top_day = max(active_days_list, key=lambda day: (day['turns'], day['active_seconds']))
+        peak_day = dict(date=top_day['date'], weekday=_weekday_label(top_day['date']), turns=top_day['turns'])
+    peak_slot = max(time_slots, key=lambda item: item['turns']) if count['turns'] else None
+
+    badges = []
+    if peak_slot and peak_slot['turns'] > 0:
+        slot_badges = {
+            'morning': ('🌅', '晨光好时光'),
+            'afternoon': ('☀️', '午后茶话会'),
+            'evening': ('🌆', '傍晚闲话家常'),
+            'night': ('🌙', '夜话微光'),
+        }
+        icon, label = slot_badges[peak_slot['key']]
+        badges.append(dict(icon=icon, label=label))
+    if active_days >= 5:
+        badges.append(dict(icon='🌟', label=f'打卡 {active_days} 天'))
+    elif active_days >= 3:
+        badges.append(dict(icon='💬', label=f'相伴 {active_days} 天'))
+    if count['turns'] >= 15:
+        badges.append(dict(icon='🔥', label='话匣子达人'))
+    if comparison['turns_delta'] is not None and comparison['turns_delta'] > 0:
+        badges.append(dict(icon='📈', label=f"比上周多聊 {comparison['turns_delta']} 轮"))
+    if count['repeated_topics']:
+        top_topic = max(count['repeated_topics'], key=lambda item: item['sessions'])
+        badges.append(dict(icon='🏷️', label=f"常聊·{top_topic['topic']}"))
+    happy_count = count['emotions'].get('开心', 0)
+    if happy_count > 0:
+        badges.append(dict(icon='😊', label=f'开心表达 {happy_count} 次'))
+    reminders = data['reminders']
+    if reminders and reminders['total'] > 0:
+        done = reminders['feedback']['DONE']
+        if done == reminders['total']:
+            badges.append(dict(icon='✅', label='提醒全完成'))
+        elif reminders['total'] >= 2 and done / reminders['total'] >= 0.8:
+            badges.append(dict(icon='✅', label='提醒配合度高'))
+    if count['simulated_turns']:
+        badges.append(dict(icon='🧪', label=f"含 {count['simulated_turns']} 轮 Mock"))
+
+    if count['turns'] == 0:
+        if not data['collection_enabled']:
+            headline = '互动统计暂未开启，开启后这里会记录每周陪伴小脚印。'
+        else:
+            headline = '本周暂时还没有文字互动记录，有空随时来和念念聊聊天。'
+    else:
+        headline = f"本周和念念相伴 {active_days} 天、聊了 {count['sessions']} 次（共 {count['turns']} 轮）"
+        if peak_day:
+            headline += f"，{peak_day['weekday']}聊得最起劲"
+        if count['repeated_topics']:
+            top_topic = max(count['repeated_topics'], key=lambda item: item['sessions'])
+            headline += f"，常聊「{top_topic['topic']}」"
+        headline += '。'
+
+    return dict(
+        headline=headline,
+        active_days=active_days,
+        badges=badges[:5],
+        peak_day=peak_day,
+        peak_slot=peak_slot['label'] if peak_slot else None,
+        time_slots=time_slots,
+    )
+
+
 def narrative(report):
     data = report['current']
     count = data['interaction']
-    lines = [f"念念周报 · {data['period']['start']} 至 {data['period']['end_exclusive']}（结束日不含）",
-        f"时区：{data['period']['timezone']}；生成时间：{data['generated_at']}", NOTICE,
-        f"可用记录：{count['sessions']} 次交流、{count['turns']} 轮；活跃交流时长约 {count['active_seconds'] / 60:.1f} 分钟。",
-        f"夜间互动：{count['night_turns']} 轮；Mock 对话：{count['simulated_turns']} 轮。"]
-    delta = report['comparison']['sessions_delta']
-    if delta is not None:
-        comparison = report['comparison']
-        lines.append(f"相比上周：交流次数 {delta:+d}，互动轮数 {comparison['turns_delta']:+d}，"
-            f"活跃时长 {comparison['active_seconds_delta'] / 60:+.1f} 分钟，夜间互动 {comparison['night_turns_delta']:+d} 轮。")
-    else:
-        lines.append('上周或本周缺少互动数据，暂不计算趋势。')
-    hours = [(hour, total) for hour, total in enumerate(count['hourly_turns']) if total]
-    lines.append('互动时段（轮次）：' + ('、'.join(f'{hour:02d}:00—{hour + 1:02d}:00 {total}' for hour, total in hours) or '暂无记录') + '。')
-    lines.append('情绪相关明确表达（轮次）：' + '、'.join(f'{key} {value}' for key, value in count['emotions'].items()) + '。')
-    lines.append('重复主题：' + ('；'.join(f"{item['topic']}涉及 {item['sessions']} 次交流" for item in count['repeated_topics']) or '未观察到可分类的跨会话重复主题') + '。')
-    lines.append(f"未分类主题：{count['unclassified_topic_turns']} 轮。")
-    methods = count['topic_classification']
-    lines.append(f"主题分类来源：本地语义 {methods['LOCAL_SEMANTIC']} 轮、规则 {methods['RULE']} 轮、语义不可用回退 {methods['RULE_FALLBACK']} 轮。")
-    for day in count['days']:
-        if day['turns']:
-            first = datetime.fromisoformat(day['first_interaction'])
-            last = datetime.fromisoformat(day['last_interaction'])
-            clock_format = '%H:%M' if first.utcoffset() == last.utcoffset() else '%H:%M %z'
-            lines.append(f"{day['date']}：{day['turns']} 轮，首次 {first.strftime(clock_format)}，末次 {last.strftime(clock_format)}。")
+    highlights = report.get('highlights') or build_highlights(report)
+    end_inclusive = (datetime.fromisoformat(data['period']['end_exclusive']).date() - timedelta(days=1)).isoformat()
+    lines = [
+        f"✨ 念念陪伴周报 · {data['period']['start']} ~ {end_inclusive}",
+        highlights['headline'],
+    ]
+    if highlights['badges']:
+        lines.append(' '.join(f"{item['icon']} {item['label']}" for item in highlights['badges']))
+
+    delta = report['comparison']['turns_delta']
+    trend = f"（较上周 {delta:+d} 轮）" if delta is not None else ''
+    lines.append(
+        f"📊 核心一览：{count['sessions']} 次交流 · {count['turns']} 轮互动{trend} · 活跃约 {count['active_seconds'] / 60:.1f} 分钟 · 夜间 {count['night_turns']} 轮"
+    )
+    if count['simulated_turns']:
+        lines.append(f"🧪 注：包含 {count['simulated_turns']} 轮 Mock 对话，不作为真实陪伴效果证据。")
+
+    max_turns = max((day['turns'] for day in count['days']), default=0)
+    if max_turns > 0:
+        lines.append('📅 本周每日节奏：')
+        for day in count['days']:
+            bar_len = max(1, round(day['turns'] / max_turns * 8)) if day['turns'] else 0
+            bar = '█' * bar_len if bar_len else '·'
+            star = ' ★' if highlights['peak_day'] and day['date'] == highlights['peak_day']['date'] else ''
+            lines.append(f"  {_weekday_label(day['date'])} {bar:<8} {day['turns']} 轮{star}")
+
+    emotions_active = [f'{key} {value}' for key, value in count['emotions'].items() if value]
+    if emotions_active:
+        lines.append('💛 情绪表达：' + ' · '.join(emotions_active))
+    if count['repeated_topics']:
+        lines.append('💬 常聊主题：' + ' · '.join(f"{item['topic']}({item['sessions']}次)" for item in count['repeated_topics']))
     reminders = data['reminders']
-    if reminders is not None:
+    if reminders is not None and reminders['total'] > 0:
         feedback = reminders['feedback']
-        lines.append(f"提醒 {reminders['total']} 次：完成 {feedback['DONE']}、稍后 {feedback['LATER']}、跳过 {feedback['SKIPPED']}、尚未收到反馈 {feedback['PENDING'] + feedback['NO_RESPONSE']}。")
-        if reminders['average_response_seconds'] is not None:
-            lines.append(f"平均提醒响应时间：{reminders['average_response_seconds']} 秒。")
-    if data['attention'] is not None:
-        lines.append(f"当前可见关注提示 {data['attention']['total']} 条，其中 Mock {data['attention']['simulated']} 条。")
-    lines.extend(['数据说明：', *data['missing_data'], '上周数据说明：', *report['previous']['missing_data'], METHOD])
+        rate = round(feedback['DONE'] / reminders['total'] * 100)
+        lines.append(
+            f"⏰ 提醒反馈：共 {reminders['total']} 次，完成 {feedback['DONE']} 次（{rate}%），稍后 {feedback['LATER']}、跳过 {feedback['SKIPPED']}、待反馈 {feedback['PENDING'] + feedback['NO_RESPONSE']}"
+        )
+    if data['attention'] is not None and data['attention']['total'] > 0:
+        lines.append(f"🔔 关注提示：{data['attention']['total']} 条（Mock {data['attention']['simulated']} 条）")
+    lines.append(f"ℹ️ {NOTICE}")
     return '\n'.join(lines)
 
 
@@ -184,6 +276,7 @@ async def weekly(db, actor, fid, owner, week, timezone_name, reason, request_id)
     comparison = {key + '_delta': a[key] - b[key] if a['turns'] and b['turns'] else None
         for key in ('sessions', 'turns', 'active_seconds', 'night_turns')}
     result = dict(family_id=str(fid), owner_user_id=str(owner), current=current, previous=previous, comparison=comparison)
+    result['highlights'] = build_highlights(result)
     result['text'] = narrative(result)
     event = await audit.record(db, actor.user_id, 'WEEKLY_REPORT_READ', 'REPORT', owner, fid, request_id)
     event.reason = reason
