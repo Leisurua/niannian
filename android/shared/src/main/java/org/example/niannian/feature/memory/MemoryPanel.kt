@@ -7,7 +7,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,9 +22,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.example.niannian.ui.*
@@ -38,7 +39,6 @@ internal fun MemoryPage(model: MemoryModel, family: String, user: String, subjec
     var creating by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<MemoryItem?>(null) }
     var confirmation by remember { mutableStateOf("") }
-    var photoOpen by remember { mutableStateOf<String?>(null) }
     var deletePhoto by remember { mutableStateOf<String?>(null) }
     val current = available && state.familyId == family && state.userId == user
     val editable = current && allowWrites && !state.busy && !state.pending
@@ -75,7 +75,6 @@ internal fun MemoryPage(model: MemoryModel, family: String, user: String, subjec
         LaunchedEffect(Unit) {
             if (!available) creating = false
             editing = null
-            photoOpen = null
             confirmation = ""
             deletePhoto = null
         }
@@ -84,6 +83,15 @@ internal fun MemoryPage(model: MemoryModel, family: String, user: String, subjec
         return
     }
     val items = state.items.filter { it.subject == subject && (it.status == "CONFIRMED" || it.status == "PENDING") }
+    val visibleAttachmentIds = remember(items, selected) {
+        buildList {
+            items.forEach { addAll(it.attachments) }
+            selected?.let { addAll(it.attachments) }
+        }.distinct()
+    }
+    LaunchedEffect(current, family, user, visibleAttachmentIds) {
+        if (current) visibleAttachmentIds.forEach { model.ensurePhotoPreview(it) }
+    }
     if (showCreateButton && allowWrites && subject.isNotBlank()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             SoftButton("＋ 录入", enabled = editable) { creating = true }
@@ -103,7 +111,36 @@ internal fun MemoryPage(model: MemoryModel, family: String, user: String, subjec
         NianNianCard(onClick = {
             if (!state.busy && !state.pending) { model.detail(item.id) }
         }) {
-            if (item.attachments.isNotEmpty()) MemoryPhotoTile("${item.attachments.size} 张私有照片")
+            if (item.attachments.isNotEmpty()) {
+                if (item.attachments.size == 1) {
+                    val photoId = item.attachments.single()
+                    MemoryPhotoTile(
+                        bytes = state.photoPreviews[photoId],
+                        loading = photoId in state.loadingPhotoIds,
+                        failed = photoId in state.failedPhotoIds,
+                        label = "1 张私有照片",
+                        height = 200.dp,
+                        onRetry = { model.ensurePhotoPreview(photoId, force = true) }
+                    )
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item.attachments.forEachIndexed { index, photoId ->
+                            MemoryPhotoTile(
+                                bytes = state.photoPreviews[photoId],
+                                loading = photoId in state.loadingPhotoIds,
+                                failed = photoId in state.failedPhotoIds,
+                                label = "${index + 1} / ${item.attachments.size} 张私有照片",
+                                height = 184.dp,
+                                modifier = Modifier.width(248.dp),
+                                onRetry = { model.ensurePhotoPreview(photoId, force = true) }
+                            )
+                        }
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 if (pending) StatusTag("✦ 待核对", Persimmon50, Persimmon700)
@@ -125,14 +162,21 @@ internal fun MemoryPage(model: MemoryModel, family: String, user: String, subjec
         }
     }
     if (selected != null && !creating && editing == null) NianNianBottomSheet(selected.title, {
-        photoOpen = null; deletePhoto = null; model.dismissDetail()
+        deletePhoto = null; model.dismissDetail()
     }) {
         if (selected.status == "CONFIRMED") StatusTag("✓ 已确认事实") else StatusTag("✦ 待核对", Persimmon50, Persimmon700)
         Text(selected.content)
         if (state.message.isNotBlank()) Caption(state.message)
         selected.attachments.forEachIndexed { index, id ->
-            MemoryPhotoTile("私有照片 ${index + 1} · 全屏预览",
-                if (!state.busy) ({ photoOpen = id; model.photo(id) }) else null)
+            MemoryPhotoTile(
+                bytes = state.photoPreviews[id],
+                loading = id in state.loadingPhotoIds,
+                failed = id in state.failedPhotoIds,
+                label = "私有照片 ${index + 1}",
+                height = 220.dp,
+                contentScale = ContentScale.Fit,
+                onRetry = { model.ensurePhotoPreview(id, force = true) }
+            )
             if (allowWrites) TextButton(enabled = editable, onClick = { deletePhoto = id }) {
                 Text("删除照片 ${index + 1}", color = Danger)
             }
@@ -166,30 +210,6 @@ internal fun MemoryPage(model: MemoryModel, family: String, user: String, subjec
         Confirm("删除这张照片？", "照片将停止显示，关联记忆会保留。", { deletePhoto = null },
             label = "确认删除", enabled = editable) { model.deletePhoto(requireNotNull(selected).id, id) }
     }
-    if (photoOpen != null && selected != null && photoOpen in selected.attachments) {
-        val photo = state.photo
-        var bitmap by remember(photo) { mutableStateOf<ImageBitmap?>(null) }
-        LaunchedEffect(photo) {
-            if (photo != null) {
-                bitmap = withContext(Dispatchers.Default) {
-                    BitmapFactory.decodeByteArray(photo, 0, photo.size)?.asImageBitmap()
-                }
-            }
-        }
-        Dialog(onDismissRequest = { photoOpen = null }, properties = DialogProperties(usePlatformDefaultWidth = false,
-            securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
-            Surface(Modifier.fillMaxSize(), color = Ink) {
-                Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        if (bitmap != null) Image(requireNotNull(bitmap), "家庭记忆私有照片", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                        else if (state.busy) CircularProgressIndicator(color = Persimmon100)
-                        else Text("照片暂不可预览", color = PaperCard)
-                    }
-                    SoftButton("返回详情") { photoOpen = null }
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -215,12 +235,76 @@ internal fun MemoryEditor(model: MemoryModel, family: String, user: String, subj
     }
 }
 
+private fun decodePreviewBitmap(bytes: ByteArray, maxDimension: Int = 1080): ImageBitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sampleSize = 1
+    if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+        while (bounds.outWidth / (sampleSize * 2) >= maxDimension ||
+            bounds.outHeight / (sampleSize * 2) >= maxDimension) {
+            sampleSize *= 2
+        }
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+}
+
 @Composable
-private fun MemoryPhotoTile(label: String, onClick: (() -> Unit)? = null) {
-    Box(Modifier.fillMaxWidth().height(112.dp).clip(RoundedCornerShape(16.dp))
-        .background(Brush.linearGradient(listOf(Color(0xFFEED3B8), Color(0xFFD59B76))))
-        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-        .padding(10.dp), contentAlignment = Alignment.BottomStart) {
-        StatusTag(label, Ink.copy(alpha = .75f), PaperCard)
+private fun MemoryPhotoTile(
+    bytes: ByteArray?,
+    loading: Boolean,
+    failed: Boolean,
+    label: String,
+    height: Dp = 200.dp,
+    contentScale: ContentScale = ContentScale.Crop,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    onRetry: (() -> Unit)? = null
+) {
+    var bitmap by remember(bytes) { mutableStateOf<ImageBitmap?>(null) }
+    var decodeFailed by remember(bytes) { mutableStateOf(false) }
+    LaunchedEffect(bytes) {
+        if (bytes == null) {
+            bitmap = null
+            decodeFailed = false
+        } else {
+            val decoded = withContext(Dispatchers.Default) { decodePreviewBitmap(bytes) }
+            bitmap = decoded
+            decodeFailed = decoded == null
+        }
+    }
+    val canRetry = (failed || decodeFailed) && !loading && onRetry != null
+    Box(
+        modifier
+            .height(height)
+            .clip(RoundedCornerShape(16.dp))
+            .then(
+                when {
+                    bitmap == null -> Modifier.background(Brush.linearGradient(listOf(Color(0xFFEED3B8), Color(0xFFD59B76))))
+                    contentScale == ContentScale.Fit -> Modifier.background(Ink.copy(alpha = 0.08f))
+                    else -> Modifier
+                }
+            )
+            .then(if (canRetry) Modifier.clickable(onClick = onRetry!!) else Modifier)
+    ) {
+        bitmap?.let { image ->
+            Image(
+                bitmap = image,
+                contentDescription = "家庭记忆私有照片",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = contentScale
+            )
+        } ?: Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            when {
+                loading -> CircularProgressIndicator(
+                    modifier = Modifier.size(28.dp),
+                    color = Ink.copy(alpha = 0.7f),
+                    strokeWidth = 2.5.dp
+                )
+                failed || decodeFailed -> StatusTag("照片暂不可预览 · 点击重试", Ink.copy(alpha = .75f), PaperCard)
+            }
+        }
+        Box(Modifier.align(Alignment.BottomStart).padding(10.dp)) {
+            StatusTag(label, Ink.copy(alpha = .75f), PaperCard)
+        }
     }
 }

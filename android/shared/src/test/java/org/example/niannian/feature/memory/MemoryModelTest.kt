@@ -24,6 +24,8 @@ class MemoryModelTest {
         var fileStatus = "AVAILABLE"
         var uploaded = false
         var attachment = false
+        var downloads = 0
+        var photoBytes = byteArrayOf(7, 8, 9)
         override suspend fun list(path: String): List<JSONObject> {
             wait?.await()
             if (failure) throw ApiFailure(403, "PERMISSION_DENIED", "授权已撤回")
@@ -38,12 +40,16 @@ class MemoryModelTest {
                 attachment = fileStatus == "AVAILABLE"
                 return JSONObject().put("status", fileStatus)
             }
+            if (path.endsWith("/download-url")) return JSONObject().put("download_url", "https://mock.invalid/download")
             return row().put("attachments", JSONArray().apply {
                 if (attachment) put(JSONObject().put("id", "mock-file"))
             })
         }
         override suspend fun upload(url: String, headers: JSONObject, bytes: ByteArray) { uploaded = true }
-        override suspend fun download(url: String): ByteArray = byteArrayOf()
+        override suspend fun download(url: String): ByteArray {
+            downloads++
+            return photoBytes
+        }
         override suspend fun retry() { pending = false }
         override fun hasPending() = pending
     }
@@ -160,5 +166,34 @@ class MemoryModelTest {
         model.resumePhotoSelection("family-a", "elder", "memory-one", "image/png") { error("Revoked access") }
         assertEquals("授权已撤回", model.state.value.error)
         assertTrue(gateway.writes.isEmpty()); assertNull(model.state.value.selected)
+    }
+
+    @Test fun inlinePhotoPreviewLoadsOnceAndClearsOnClearOrRevoke() = runBlocking {
+        val gateway = Gateway()
+        gateway.items = listOf(row().put("attachments", JSONArray().put(JSONObject().put("id", "photo-1"))))
+        val model = MemoryModel(gateway, this)
+        model.bind("family-a", "elder")!!.join()
+
+        assertNull(model.ensurePhotoPreview("unlisted-photo"))
+        model.ensurePhotoPreview("photo-1")!!.join()
+        assertArrayEquals(byteArrayOf(7, 8, 9), model.state.value.photoPreviews["photo-1"])
+        assertEquals(1, gateway.downloads)
+
+        // Cached preview should not re-download unless forced.
+        model.ensurePhotoPreview("photo-1")
+        assertEquals(1, gateway.downloads)
+
+        // Revoked access on reload must clear inline previews too.
+        gateway.failure = true
+        model.refresh()!!.join()
+        assertTrue(model.state.value.photoPreviews.isEmpty())
+
+        // Reload and verify clear() removes previews.
+        gateway.failure = false
+        model.refresh()!!.join()
+        model.ensurePhotoPreview("photo-1")!!.join()
+        assertTrue("photo-1" in model.state.value.photoPreviews)
+        model.clear()
+        assertTrue(model.state.value.photoPreviews.isEmpty())
     }
 }

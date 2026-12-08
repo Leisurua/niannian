@@ -29,17 +29,32 @@ data class MemoryItem(val id: String, val title: String, val content: String, va
     val subject: String, val attachments: List<String>)
 data class MemoryState(val familyId: String = "", val userId: String = "", val busy: Boolean = false,
     val pending: Boolean = false, val items: List<MemoryItem> = emptyList(), val selected: MemoryItem? = null,
-    val error: String = "", val message: String = "", val photo: ByteArray? = null, val candidates: Boolean = false)
+    val error: String = "", val message: String = "", val photo: ByteArray? = null, val candidates: Boolean = false,
+    val photoPreviews: Map<String, ByteArray> = emptyMap(), val loadingPhotoIds: Set<String> = emptySet(),
+    val failedPhotoIds: Set<String> = emptySet())
 
 class MemoryModel(private val gateway: MemoryGateway, private val taskScope: CoroutineScope? = null) : ViewModel() {
     private val current = MutableStateFlow(MemoryState())
     val state = current.asStateFlow()
     private var generation = 0
     private var job: Job? = null
+    private val previewJobs = mutableMapOf<String, Job>()
+
+    private fun cancelPreviewJobs() {
+        previewJobs.values.forEach { it.cancel() }
+        previewJobs.clear()
+    }
+
+    private fun visiblePhotoIds(items: List<MemoryItem>, selected: MemoryItem?): Set<String> =
+        buildSet {
+            items.forEach { addAll(it.attachments) }
+            selected?.let { addAll(it.attachments) }
+        }
 
     fun clear() {
         generation++
         job?.cancel()
+        cancelPreviewJobs()
         current.value = MemoryState()
     }
 
@@ -68,9 +83,13 @@ class MemoryModel(private val gateway: MemoryGateway, private val taskScope: Cor
             try { work(stamp) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
-                if (stamp == generation) current.value = current.value.copy(items = emptyList(), selected = null, photo = null,
-                    error = if (failure is ApiFailure || failure is IllegalArgumentException) failure.message?.take(160).orEmpty()
-                        else "暂时无法读取，请检查连接或授权后重试。")
+                if (stamp == generation) {
+                    cancelPreviewJobs()
+                    current.value = current.value.copy(items = emptyList(), selected = null, photo = null,
+                        photoPreviews = emptyMap(), loadingPhotoIds = emptySet(), failedPhotoIds = emptySet(),
+                        error = if (failure is ApiFailure || failure is IllegalArgumentException) failure.message?.take(160).orEmpty()
+                            else "暂时无法读取，请检查连接或授权后重试。")
+                }
             } finally {
                 if (stamp == generation) current.value = current.value.copy(busy = false, pending = gateway.hasPending())
             }
@@ -91,11 +110,22 @@ class MemoryModel(private val gateway: MemoryGateway, private val taskScope: Cor
         val visible = gateway.list(path + if (!includeCandidates && snapshot.candidates) "&pending_confirmation=true" else "")
         val pending = if (includeCandidates) gateway.list("$path&pending_confirmation=true") else emptyList()
         val rows = (visible + pending).map(::item).distinctBy { it.id }
-        if (stamp == generation) current.value = current.value.copy(
-            items = rows, selected = current.value.selected?.takeIf { old -> retainSelection &&
-                rows.any { it.id == old.id && it.version == old.version } }, photo = snapshot.photo.takeIf { retainSelection && current.value.selected != null &&
-                rows.any { it.id == snapshot.selected?.id && it.version == snapshot.selected?.version } }
-        )
+        if (stamp == generation) {
+            val retainedSelected = current.value.selected?.takeIf { old -> retainSelection &&
+                rows.any { it.id == old.id && it.version == old.version } }
+            val allowedPhotos = visiblePhotoIds(rows, retainedSelected)
+            previewJobs.keys.filter { it !in allowedPhotos }.forEach { staleId ->
+                previewJobs.remove(staleId)?.cancel()
+            }
+            current.value = current.value.copy(
+                items = rows,
+                selected = retainedSelected,
+                photo = snapshot.photo.takeIf { retainSelection && retainedSelected != null },
+                photoPreviews = current.value.photoPreviews.filterKeys { it in allowedPhotos },
+                loadingPhotoIds = current.value.loadingPhotoIds.filterTo(mutableSetOf()) { it in allowedPhotos },
+                failedPhotoIds = current.value.failedPhotoIds.filterTo(mutableSetOf()) { it in allowedPhotos }
+            )
+        }
     }
 
     fun refreshList() = action(preservePhoto = true) { load(it, retainSelection = true) }
@@ -171,20 +201,85 @@ class MemoryModel(private val gateway: MemoryGateway, private val taskScope: Cor
         val confirmed = gateway.call("/v1/files/$fileId/confirm", "POST", JSONObject().put("checksum", checksum), true)
         require(confirmed.getString("status") == "AVAILABLE") { "照片未通过内容检查，已隔离；请换一张照片。" }
         val result = item(gateway.call("/v1/memories/$id"))
-        if (stamp == generation) current.value = current.value.copy(selected = result, message = "照片已检查并去除附加元数据。")
+        if (stamp == generation) current.value = current.value.copy(
+            items = current.value.items.map { if (it.id == id) result else it },
+            selected = result,
+            message = "照片已检查并去除附加元数据。"
+        )
     }
     fun deletePhoto(memoryId: String, photoId: String) = action { stamp ->
         require(current.value.selected?.let { it.id == memoryId && photoId in it.attachments } == true)
         gateway.call("/v1/files/$photoId", "DELETE", JSONObject(), true)
         val updated = item(gateway.call("/v1/memories/$memoryId"))
         if (stamp == generation) {
-            current.value = current.value.copy(selected = updated, photo = null, message = "照片已隐藏，服务端将清理文件。")
+            previewJobs.remove(photoId)?.cancel()
+            current.value = current.value.copy(
+                selected = updated,
+                photo = null,
+                photoPreviews = current.value.photoPreviews - photoId,
+                loadingPhotoIds = current.value.loadingPhotoIds - photoId,
+                failedPhotoIds = current.value.failedPhotoIds - photoId,
+                message = "照片已隐藏，服务端将清理文件。"
+            )
             load(stamp, retainSelection = true)
         }
+    }
+    fun ensurePhotoPreview(id: String, force: Boolean = false): Job? {
+        val snapshot = current.value
+        if (snapshot.familyId.isBlank() || id !in visiblePhotoIds(snapshot.items, snapshot.selected)) return null
+        if (!force && (id in snapshot.photoPreviews || id in snapshot.loadingPhotoIds)) return previewJobs[id]
+        if (id in snapshot.loadingPhotoIds) return previewJobs[id]
+        val stamp = generation
+        current.value = snapshot.copy(
+            loadingPhotoIds = snapshot.loadingPhotoIds + id,
+            failedPhotoIds = snapshot.failedPhotoIds - id
+        )
+        val task = (taskScope ?: viewModelScope).launch {
+            try {
+                val signed = gateway.call("/v1/files/$id/download-url")
+                val bytes = gateway.download(signed.getString("download_url"))
+                if (stamp == generation && id in visiblePhotoIds(current.value.items, current.value.selected)) {
+                    current.value = current.value.copy(
+                        photoPreviews = current.value.photoPreviews + (id to bytes),
+                        loadingPhotoIds = current.value.loadingPhotoIds - id,
+                        failedPhotoIds = current.value.failedPhotoIds - id
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (stamp == generation) {
+                    if (failure is ApiFailure && (failure.status == 401 || failure.status == 403)) {
+                        cancelPreviewJobs()
+                        current.value = current.value.copy(
+                            items = emptyList(), selected = null, photo = null,
+                            photoPreviews = emptyMap(), loadingPhotoIds = emptySet(), failedPhotoIds = emptySet(),
+                            error = failure.message?.take(160).orEmpty()
+                        )
+                    } else {
+                        current.value = current.value.copy(
+                            loadingPhotoIds = current.value.loadingPhotoIds - id,
+                            failedPhotoIds = current.value.failedPhotoIds + id
+                        )
+                    }
+                }
+            } finally {
+                previewJobs.remove(id)
+                if (stamp == generation && id in current.value.loadingPhotoIds) {
+                    current.value = current.value.copy(loadingPhotoIds = current.value.loadingPhotoIds - id)
+                }
+            }
+        }
+        previewJobs[id] = task
+        return task
     }
     fun photo(id: String) = action { stamp ->
         val signed = gateway.call("/v1/files/$id/download-url")
         val bytes = gateway.download(signed.getString("download_url"))
-        if (stamp == generation) current.value = current.value.copy(photo = bytes)
+        if (stamp == generation) current.value = current.value.copy(
+            photo = bytes,
+            photoPreviews = current.value.photoPreviews + (id to bytes),
+            failedPhotoIds = current.value.failedPhotoIds - id
+        )
     }
 }
