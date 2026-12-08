@@ -21,10 +21,181 @@ data class ConversationToolsState(val family: String = "", val owner: String = "
     val quietStart: String = "", val quietEnd: String = "", val cap: Int = 0, val confirmed: Boolean = false,
     val paused: String = "", val loaded: Boolean = false, val message: String = "", val summary: String = "")
 
+data class WeeklyBadge(val icon: String, val label: String)
+data class WeeklyDayPoint(val date: String, val turns: Int, val sessions: Int, val activeSeconds: Int)
+data class WeeklySlotPoint(val key: String, val label: String, val range: String, val turns: Int)
+data class WeeklyTopicItem(val topic: String, val sessions: Int)
+data class WeeklyReminderSummary(val total: Int, val done: Int, val later: Int, val skipped: Int, val pending: Int, val noResponse: Int)
+data class WeeklyReportData(
+    val periodLabel: String,
+    val headline: String,
+    val badges: List<WeeklyBadge>,
+    val sessions: Int,
+    val turns: Int,
+    val activeSeconds: Int,
+    val nightTurns: Int,
+    val simulatedTurns: Int,
+    val sessionsDelta: Int?,
+    val turnsDelta: Int?,
+    val activeSecondsDelta: Int?,
+    val days: List<WeeklyDayPoint>,
+    val peakDate: String?,
+    val timeSlots: List<WeeklySlotPoint>,
+    val emotions: List<Pair<String, Int>>,
+    val repeatedTopics: List<WeeklyTopicItem>,
+    val reminders: WeeklyReminderSummary?,
+    val attentionTotal: Int,
+    val notice: String,
+    val missingData: List<String>,
+    val methodology: String,
+    val rawText: String,
+)
+
+fun parseWeeklyReport(json: JSONObject): WeeklyReportData {
+    val current = json.optJSONObject("current") ?: JSONObject()
+    val period = current.optJSONObject("period") ?: JSONObject()
+    val interaction = current.optJSONObject("interaction") ?: JSONObject()
+    val comparison = json.optJSONObject("comparison") ?: JSONObject()
+    val highlights = json.optJSONObject("highlights") ?: JSONObject()
+    val start = period.optString("start", "")
+    val endExclusive = period.optString("end_exclusive", "")
+    val endInclusive = runCatching {
+        if (endExclusive.isNotBlank()) java.time.LocalDate.parse(endExclusive).minusDays(1).toString() else ""
+    }.getOrDefault(endExclusive)
+    val periodLabel = if (start.isNotBlank() && endInclusive.isNotBlank()) "$start ~ $endInclusive" else start
+
+    val daysArray = interaction.optJSONArray("days")
+    val days = buildList {
+        if (daysArray != null) {
+            for (i in 0 until daysArray.length()) {
+                val item = daysArray.optJSONObject(i) ?: continue
+                add(WeeklyDayPoint(
+                    date = item.optString("date", ""),
+                    turns = item.optInt("turns", 0),
+                    sessions = item.optInt("sessions", 0),
+                    activeSeconds = item.optInt("active_seconds", 0),
+                ))
+            }
+        }
+    }
+
+    val badgesArray = highlights.optJSONArray("badges")
+    val badges = buildList {
+        if (badgesArray != null) {
+            for (i in 0 until badgesArray.length()) {
+                val item = badgesArray.optJSONObject(i) ?: continue
+                add(WeeklyBadge(item.optString("icon", "✨"), item.optString("label", "")))
+            }
+        }
+    }
+
+    val slotsArray = highlights.optJSONArray("time_slots")
+    val timeSlots = if (slotsArray != null && slotsArray.length() > 0) {
+        buildList {
+            for (i in 0 until slotsArray.length()) {
+                val item = slotsArray.optJSONObject(i) ?: continue
+                add(WeeklySlotPoint(
+                    key = item.optString("key", ""),
+                    label = item.optString("label", ""),
+                    range = item.optString("range", ""),
+                    turns = item.optInt("turns", 0),
+                ))
+            }
+        }
+    } else {
+        val hoursArray = interaction.optJSONArray("hourly_turns")
+        val hours = IntArray(24) { idx -> hoursArray?.optInt(idx, 0) ?: 0 }
+        listOf(
+            WeeklySlotPoint("morning", "上午", "06-12", (6..11).sumOf { hours[it] }),
+            WeeklySlotPoint("afternoon", "下午", "12-18", (12..17).sumOf { hours[it] }),
+            WeeklySlotPoint("evening", "晚间", "18-22", (18..21).sumOf { hours[it] }),
+            WeeklySlotPoint("night", "夜间", "22-06", (22..23).sumOf { hours[it] } + (0..5).sumOf { hours[it] }),
+        )
+    }
+
+    val emotionsObj = interaction.optJSONObject("emotions")
+    val emotions = buildList {
+        if (emotionsObj != null) {
+            val keys = emotionsObj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = emotionsObj.optInt(key, 0)
+                if (value > 0) add(key to value)
+            }
+        }
+    }.sortedByDescending { it.second }
+
+    val topicsArray = interaction.optJSONArray("repeated_topics")
+    val repeatedTopics = buildList {
+        if (topicsArray != null) {
+            for (i in 0 until topicsArray.length()) {
+                val item = topicsArray.optJSONObject(i) ?: continue
+                add(WeeklyTopicItem(item.optString("topic", ""), item.optInt("sessions", 0)))
+            }
+        }
+    }
+
+    val remObj = current.optJSONObject("reminders")
+    val reminders = remObj?.let {
+        val fb = it.optJSONObject("feedback") ?: JSONObject()
+        WeeklyReminderSummary(
+            total = it.optInt("total", 0),
+            done = fb.optInt("DONE", 0),
+            later = fb.optInt("LATER", 0),
+            skipped = fb.optInt("SKIPPED", 0),
+            pending = fb.optInt("PENDING", 0),
+            noResponse = fb.optInt("NO_RESPONSE", 0),
+        )
+    }
+
+    val missingArray = current.optJSONArray("missing_data")
+    val missingData = buildList {
+        if (missingArray != null) {
+            for (i in 0 until missingArray.length()) {
+                val line = missingArray.optString(i, "")
+                if (line.isNotBlank()) add(line)
+            }
+        }
+    }
+
+    val peakDate = highlights.optJSONObject("peak_day")?.optString("date", "")?.ifBlank { null }
+        ?: days.filter { it.turns > 0 }.maxByOrNull { it.turns }?.date
+    val rawText = json.optString("text", "")
+    val headline = highlights.optString("headline", "").ifBlank { rawText.lineSequence().firstOrNull().orEmpty() }
+
+    return WeeklyReportData(
+        periodLabel = periodLabel,
+        headline = headline,
+        badges = badges,
+        sessions = interaction.optInt("sessions", 0),
+        turns = interaction.optInt("turns", 0),
+        activeSeconds = interaction.optInt("active_seconds", 0),
+        nightTurns = interaction.optInt("night_turns", 0),
+        simulatedTurns = interaction.optInt("simulated_turns", 0),
+        sessionsDelta = if (comparison.has("sessions_delta") && !comparison.isNull("sessions_delta")) comparison.optInt("sessions_delta") else null,
+        turnsDelta = if (comparison.has("turns_delta") && !comparison.isNull("turns_delta")) comparison.optInt("turns_delta") else null,
+        activeSecondsDelta = if (comparison.has("active_seconds_delta") && !comparison.isNull("active_seconds_delta")) comparison.optInt("active_seconds_delta") else null,
+        days = days,
+        peakDate = peakDate,
+        timeSlots = timeSlots,
+        emotions = emotions,
+        repeatedTopics = repeatedTopics,
+        reminders = reminders,
+        attentionTotal = current.optJSONObject("attention")?.optInt("total", 0) ?: 0,
+        notice = current.optString("notice", ""),
+        missingData = missingData,
+        methodology = current.optString("methodology", ""),
+        rawText = rawText,
+    )
+}
+
 class ConversationToolsModel(private val gateway: ConversationToolsGateway, private val scope: CoroutineScope? = null) : ViewModel() {
     suspend fun weeklyReport(family: String, owner: String, week: String, reason: String?): String =
         gateway.call("/v1/reports/weekly?family_id=$family&owner_user_id=$owner&week_start=$week&timezone=Asia%2FShanghai",
             reason = reason).getString("text")
+    suspend fun weeklyReportData(family: String, owner: String, week: String, reason: String?): WeeklyReportData =
+        parseWeeklyReport(gateway.call("/v1/reports/weekly?family_id=$family&owner_user_id=$owner&week_start=$week&timezone=Asia%2FShanghai",
+            reason = reason))
     suspend fun deleteStatistics(family: String) { gateway.call("/v1/reports/data?family_id=$family", "DELETE") }
     private val current = MutableStateFlow(ConversationToolsState())
     val state = current.asStateFlow()
