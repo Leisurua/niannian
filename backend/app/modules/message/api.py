@@ -1,7 +1,7 @@
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.message import service
@@ -33,6 +33,12 @@ async def listing(request: Request, box: Literal['INBOX', 'OUTBOX'] = 'INBOX',
 async def detail(message_id: UUID, request: Request, actor=Depends(current_identity), db: AsyncSession = Depends(transaction)):
     return {**await service.view(db, await service.detail(db, actor, message_id), actor),
             'request_id': request.state.request_id}
+
+
+@router.delete('/messages/{message_id}', status_code=204, operation_id='deleteMessage')
+async def delete(message_id: UUID, request: Request, actor=Depends(current_identity), db: AsyncSession = Depends(transaction)):
+    await service.delete(db, actor, message_id, request.state.request_id)
+    return Response(status_code=204)
 
 
 @router.post('/message-deliveries/{delivery_id}/received', operation_id='receiveMessage')

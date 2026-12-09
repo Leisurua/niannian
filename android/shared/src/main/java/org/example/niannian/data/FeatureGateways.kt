@@ -59,9 +59,13 @@ fun FamilyRepository.messageGateway(deviceId: String, elder: Boolean): MessageGa
         }
         override suspend fun list(family: String, box: String) = repository.readAll("/v1/messages?family_id=$family&box=$box&limit=100")
         override suspend fun acknowledge(id: String, read: Boolean) = repository.acknowledgeMessage(id, read)
-        override suspend fun send(family: String, role: String, text: String) = repository.call("/v1/messages", "POST",
-            JSONObject().put("family_id", family).put("destination", JSONObject().put("type", "FAMILY_ROLE").put("role", role))
-                .put("message_type", "TEXT").put("priority", "NORMAL").put("payload", JSONObject().put("text", text)), true)
+        override suspend fun send(family: String, role: String, text: String) =
+            repository.sendMessage(family, role, text, UUID.randomUUID().toString())
+        override suspend fun send(family: String, role: String, text: String, idempotencyKey: String) =
+            repository.sendMessage(family, role, text, idempotencyKey)
+        override suspend fun delete(id: String) {
+            repository.deleteMessage(id)
+        }
     }
 }
 

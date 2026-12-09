@@ -46,6 +46,11 @@ class HomeStateTest {
         }
         assertTrue(homeMessageItems(connected, messages.copy(error = "读取失败")).isEmpty())
         assertTrue(homeMessageItems(connected, messages.copy(items = emptyList())).isEmpty())
+        val unreadIncoming = FamilyLetter("in-1", "收到留言", "2026-10-23T01:00:00Z", false, listOf("r1" to "RECEIVED"))
+        val readIncoming = FamilyLetter("in-2", "已读留言", "2026-10-23T02:00:00Z", false, listOf("r2" to "READ"))
+        val mixed = messages.copy(items = listOf(letter, unreadIncoming, readIncoming))
+        assertEquals(1, homeUnreadMessageCount(connected, mixed))
+        assertEquals(0, homeUnreadMessageCount(connected.copy(offline = true), mixed))
     }
 
     @Test fun savedLoginCannotClaimConnectionWhileOfflineOrAwaitingMembership() {

@@ -111,6 +111,7 @@ def test_paging_binding_scope_and_validation(system):
 
 
 def test_windows_clients_use_main_backend_with_android_receipts_refresh_and_logout(system, monkeypatch):
+    from niannian_desktop import api
     from niannian_family_client.api import NianNianClient
     from niannian_elder_demo.api import ElderClient
     from app.modules.auth.service import codec
@@ -124,14 +125,13 @@ def test_windows_clients_use_main_backend_with_android_receipts_refresh_and_logo
             raise HTTPError(request.full_url, response.status_code, 'API error', response.headers, io.BytesIO(response.content))
         return io.BytesIO(response.content)
 
+    monkeypatch.setattr(api, 'urlopen', transport)
     family = NianNianClient('http://testserver')
-    monkeypatch.setattr(family._opener, 'open', transport)
     login_result = family.login()
     assert family.backend_features() == {'devices': True, 'messages': True}
     fid = family.create_family('虚构跨设备家庭')['id']
     token = family.create_invitation(fid)['token']
     elder = ElderClient('http://testserver')
-    monkeypatch.setattr(elder._opener, 'open', transport)
     elder.login(); elder.accept_invitation(token)
     family.register_family_device(fid)
     elder.register_device(fid)
@@ -202,3 +202,28 @@ def test_pending_nonrecipient_and_rejoined_member_cannot_read_old_inbox(system):
     assert client.get('/v1/messages', headers=eh).json()['items'] == []
     assert client.get('/v1/messages/' + message['id'], headers=eh).status_code == 404
     assert post(client, f'/v1/message-deliveries/{message["deliveries"][0]["id"]}/read', eh).status_code == 404
+
+
+def test_sender_can_delete_own_message_and_others_cannot(system):
+    client, engine, *_ = system
+    fid, _, ch, _, eh = household(client)
+    register(client, ch, fid)
+    register(client, eh, fid, True)
+    sent = post(client, '/v1/messages', ch, body(fid, content='可删除的虚构留言'))
+    assert sent.status_code == 201, sent.text
+    msg = sent.json()
+    assert msg['sender_name']
+    # Recipient cannot delete sender's message
+    assert client.delete('/v1/messages/' + msg['id'], headers=eh).status_code == 403
+    # Outsider gets 404
+    _, outsider = login(client, 'demo-other')
+    other_fid = post(client, '/v1/families', outsider, {'name': '另一个虚构家庭'}).json()['id']
+    register(client, outsider, other_fid)
+    assert client.delete('/v1/messages/' + msg['id'], headers=outsider).status_code == 404
+    # Sender can delete own message
+    assert client.delete('/v1/messages/' + msg['id'], headers=ch).status_code == 204
+    assert client.get('/v1/messages?box=OUTBOX', headers=ch).json()['items'] == []
+    assert client.get('/v1/messages?box=INBOX', headers=eh).json()['items'] == []
+    assert client.delete('/v1/messages/' + msg['id'], headers=ch).status_code == 404
+    with engine.connect() as conn:
+        assert conn.scalar(text("SELECT count(*) FROM audit_log WHERE action = 'MESSAGE_DELETED'")) == 1

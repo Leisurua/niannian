@@ -371,6 +371,21 @@ class FamilyRepository(
             JSONObject(), false, null, UUID.randomUUID().toString())
     }
 
+    suspend fun sendMessage(family: String, role: String, text: String, idempotencyKey: String): JSONObject = requestMutex.withLock {
+        require(UUID.fromString(idempotencyKey).toString() == idempotencyKey)
+        executeCall("/v1/messages", "POST",
+            JSONObject().put("family_id", family)
+                .put("destination", JSONObject().put("type", "FAMILY_ROLE").put("role", role))
+                .put("message_type", "TEXT").put("priority", "NORMAL")
+                .put("payload", JSONObject().put("text", text)),
+            false, null, idempotencyKey)
+    }
+
+    suspend fun deleteMessage(id: String): JSONObject = requestMutex.withLock {
+        require(UUID.fromString(id).toString() == id)
+        executeCall("/v1/messages/$id", "DELETE", null, false, null)
+    }
+
     private suspend fun executeCall(path: String, method: String, body: JSONObject?, idempotent: Boolean, expectedVersion: Long?, explicitKey: String? = null, reason: String? = null): JSONObject = withContext(Dispatchers.IO) {
         var session = store.load()
         val origin = ConnectionPolicy.origin(session.getString("origin"), debug)

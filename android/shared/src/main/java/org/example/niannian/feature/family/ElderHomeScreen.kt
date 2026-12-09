@@ -72,6 +72,8 @@ internal fun ElderDesignHome(state: CompanionState, model: CompanionModel, model
     var voiceEntry by remember(family, state.userId) { mutableStateOf(false) }
     val tools by models.tools.state.collectAsState()
     val reminderState by models.reminders.state.collectAsState()
+    val messagesState = models.messages?.state?.collectAsState()?.value ?: org.example.niannian.feature.message.MessageState()
+    val unreadMessages = homeUnreadMessageCount(state, messagesState)
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) { while (true) { now = LocalDateTime.now(); delay(15_000) } }
     BindHomeModels(state, model, models, state.userId, feature)
@@ -105,7 +107,7 @@ internal fun ElderDesignHome(state: CompanionState, model: CompanionModel, model
     val tabs = ElderTab.entries
     androidx.activity.compose.BackHandler(enabled = tab != ElderTab.TODAY) { select(ElderTab.TODAY) }
     Scaffold(containerColor = Paper, bottomBar = {
-        HomeNavigation(tabs.map { it.label }, elderIcons, tab.ordinal) { select(tabs[it]) }
+        HomeNavigation(tabs.map { it.label }, elderIcons, tab.ordinal, mapOf(ElderTab.MINE.ordinal to unreadMessages)) { select(tabs[it]) }
     }) { insets ->
         Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
             key(tab, family, state.userId) {
@@ -181,8 +183,6 @@ internal fun ElderDesignHome(state: CompanionState, model: CompanionModel, model
                                 Text("今日提醒", style = MaterialTheme.typography.headlineSmall)
                                 offlineContent()
                             } else ElderReminderTimeline(models.reminders, family, state.userId, now.atZone(ZoneId.systemDefault()).toInstant())
-                            if (linked) HomeMessagesSection(state, models.messages,
-                                onOpen = { feature = HomeFeature.MESSAGES })
                             Text("轻松一刻", style = MaterialTheme.typography.headlineSmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 GameCard("🍊", "看图找一样", "活动眼力，轻松配对", Modifier.weight(1f)) { sheet = "match" }
@@ -240,6 +240,16 @@ internal fun ElderDesignHome(state: CompanionState, model: CompanionModel, model
                             }
                             Caption("陪伴与本机设置")
                             NianNianCard(spacing = 0.dp) {
+                                if (linked) {
+                                    SettingsRow("家人留言", if (unreadMessages > 0) "有 $unreadMessages 条未读留言" else "查看与回复家人真人留言",
+                                        onClick = { feature = HomeFeature.MESSAGES }) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            UnreadRedDot(visible = unreadMessages > 0)
+                                            Text("›", color = InkMute)
+                                        }
+                                    }
+                                    SettingsDivider()
+                                }
                                 SettingsRow("陪伴形象与声音", "柿子形象、照片角色与 AI 声音", onClick = { sheet = "appearance" })
                                 SettingsDivider()
                                 SettingsRow("紧急联系人", "管理紧急联络方式", onClick = { sheet = "contacts" })

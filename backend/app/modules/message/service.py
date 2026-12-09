@@ -3,6 +3,7 @@ from datetime import timezone
 from sqlalchemy import select
 
 from app.modules.audit import service as audit
+from app.modules.auth.models import User
 from app.modules.device.service import current_binding
 from app.modules.family.models import FamilyMember
 from app.modules.message.models import FamilyMessage, MessageDelivery
@@ -28,8 +29,9 @@ async def view(db, row, actor):
     if row.sender_user_id != actor.user_id:
         query = query.where(FamilyMember.user_id == actor.user_id, FamilyMember.status == 'ACTIVE')
     deliveries = (await db.execute(query)).all()
+    sender_name = await db.scalar(select(User.display_name).where(User.id == row.sender_user_id)) or ''
     return dict(id=str(row.id), sequence=row.sequence, family_id=str(row.family_id),
-                sender_user_id=str(row.sender_user_id), message_type='TEXT', priority=row.priority,
+                sender_user_id=str(row.sender_user_id), sender_name=sender_name, message_type='TEXT', priority=row.priority,
                 destination={'type': 'FAMILY_ROLE', 'role': row.destination_role}, payload={'text': row.text},
                 created_at=row.created_at.astimezone(timezone.utc), deliveries=[delivery_view(d, user) for d, user in deliveries])
 
@@ -98,3 +100,15 @@ async def acknowledge(db, actor, delivery_id, read, key, request_id):
         await audit.record(db, actor.user_id, 'MESSAGE_READ' if read else 'MESSAGE_RECEIVED',
                            'MESSAGE_DELIVERY', row.id, binding.family_id, request_id)
     return delivery_view(row, actor.user_id)
+
+
+async def delete(db, actor, message_id, request_id):
+    binding = await current_binding(db, actor)
+    row = await db.get(FamilyMessage, message_id)
+    if not row or row.family_id != binding.family_id:
+        raise AppError('MESSAGE_NOT_FOUND', '留言不存在或无权访问。', 404)
+    if row.sender_user_id != actor.user_id:
+        raise AppError('MESSAGE_DELETE_FORBIDDEN', '只能删除自己发送的留言。', 403)
+    await db.delete(row)
+    await db.flush()
+    await audit.record(db, actor.user_id, 'MESSAGE_DELETED', 'FAMILY_MESSAGE', message_id, binding.family_id, request_id)

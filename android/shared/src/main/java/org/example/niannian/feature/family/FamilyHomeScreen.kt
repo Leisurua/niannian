@@ -50,6 +50,8 @@ internal fun FamilyDesignHome(state: CompanionState, model: CompanionModel, mode
     val notices = models.notifications?.state?.collectAsState()?.value
     val unread = notices?.takeIf { linked && it.family == family && it.owner == owner && it.user == state.userId }
         ?.items?.count { it.id.isNotBlank() && it.status in setOf("SENT", "DELIVERED") } ?: 0
+    val messagesState = models.messages?.state?.collectAsState()?.value ?: org.example.niannian.feature.message.MessageState()
+    val unreadMessages = homeUnreadMessageCount(state, messagesState)
     BindHomeModels(state, model, models, owner, feature)
     val preferences = tools.takeIf { linked && owner.isNotBlank() && it.family == family && it.owner == owner }
     LaunchedEffect(preferences?.family, preferences?.owner) {
@@ -68,7 +70,7 @@ internal fun FamilyDesignHome(state: CompanionState, model: CompanionModel, mode
         }
     }
     Scaffold(containerColor = Paper, bottomBar = {
-        HomeNavigation(familyTabs, familyIcons, tab, mapOf(2 to unread)) { next ->
+        HomeNavigation(familyTabs, familyIcons, tab, mapOf(2 to (unread + unreadMessages))) { next ->
             tab = next
         }
     }) { insets ->
@@ -154,8 +156,9 @@ internal fun FamilyDesignHome(state: CompanionState, model: CompanionModel, mode
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         CareAction(if (subjects.size == 1) "给长辈留言" else "给家中长辈留言",
-                                            "真人留言 · 带已读回执", NianNianIcons.Mail, true, Modifier.weight(1f)) {
-                                            feature = HomeFeature.COMPOSE_MESSAGE
+                                            "真人留言 · 带已读回执", NianNianIcons.Mail, true, Modifier.weight(1f),
+                                            hasUnreadDot = unreadMessages > 0) {
+                                            feature = HomeFeature.MESSAGES
                                         }
                                         CareAction("本周陪伴周报", "陪伴小结与关心建议", NianNianIcons.Chart, false, Modifier.weight(1f)) {
                                             feature = HomeFeature.REPORTS
@@ -182,15 +185,38 @@ internal fun FamilyDesignHome(state: CompanionState, model: CompanionModel, mode
                                     when (segment) {
                                         0 -> SoftButton("＋ 录入", enabled = canWrite && owner.isNotBlank(),
                                             color = Sage700, ink = Color.White) { sheet = "new-memory" }
-                                        1 -> SoftButton("＋ 留言", enabled = canWrite && models.messages != null,
-                                            color = Sage700, ink = Color.White) { feature = HomeFeature.COMPOSE_MESSAGE }
+                                        1 -> SoftButton("打开聊天", enabled = canWrite && models.messages != null,
+                                            color = Sage700, ink = Color.White) { feature = HomeFeature.MESSAGES }
                                     }
                                 }
-                                Choices(listOf(0 to "家庭记忆", 1 to "家庭留言", 2 to "通知"), segment, mapOf(2 to unread)) { segment = it }
+                                Choices(listOf(0 to "家庭记忆", 1 to "家庭留言", 2 to "通知"), segment,
+                                    mapOf(1 to unreadMessages, 2 to unread)) { segment = it }
                                 when (segment) {
                                     0 -> MemoryPage(models.memories, family, state.userId, owner, owner.isNotBlank(), offline = false,
                                         allowWrites = !state.pendingWrite, showCreateButton = false)
-                                    1 -> HomeLetterList(state, models.messages)
+                                    1 -> NianNianCard(onClick = { feature = HomeFeature.MESSAGES }) {
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            Box {
+                                                Surface(Modifier.size(44.dp), RoundedCornerShape(14.dp),
+                                                    color = Sage50, contentColor = Sage700) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(NianNianIcons.Mail, null, Modifier.size(22.dp))
+                                                    }
+                                                }
+                                                UnreadRedDot(
+                                                    visible = unreadMessages > 0,
+                                                    modifier = Modifier.align(Alignment.TopEnd)
+                                                )
+                                            }
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text("家人留言聊天", style = MaterialTheme.typography.titleMedium)
+                                                Caption(if (unreadMessages > 0) "有 $unreadMessages 条未读消息，点击进入查看"
+                                                    else "进入聊天框查看与发送真人留言")
+                                            }
+                                            Text("›", color = InkMute)
+                                        }
+                                    }
                                     2 -> if (owner.isNotBlank() && models.notifications != null) {
                                         NotificationPanel(models.notifications, family, state.userId, listOfNotNull(subject),
                                             unavailable = state.pendingWrite, authorizationKey = authorization, manageLifecycle = false)
@@ -287,11 +313,17 @@ private fun CareMetric(label: String, value: String, detail: String, modifier: M
 
 @Composable
 private fun CareAction(title: String, subtitle: String, icon: ImageVector, sage: Boolean,
-    modifier: Modifier, onClick: () -> Unit) {
+    modifier: Modifier, hasUnreadDot: Boolean = false, onClick: () -> Unit) {
     NianNianCard(modifier, onClick = onClick) {
-        Surface(Modifier.size(34.dp), RoundedCornerShape(11.dp),
-            color = if (sage) Sage50 else Persimmon50, contentColor = if (sage) Sage700 else Persimmon600) {
-            Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(18.dp)) }
+        Box {
+            Surface(Modifier.size(34.dp), RoundedCornerShape(11.dp),
+                color = if (sage) Sage50 else Persimmon50, contentColor = if (sage) Sage700 else Persimmon600) {
+                Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(18.dp)) }
+            }
+            UnreadRedDot(
+                visible = hasUnreadDot,
+                modifier = Modifier.align(Alignment.TopEnd)
+            )
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall)

@@ -1,10 +1,15 @@
 package org.example.niannian.feature.family
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -195,6 +200,39 @@ internal fun HomeFeatureSheet(feature: HomeFeature, state: CompanionState, model
     val unavailable = state.pendingWrite
     val authorization = state.permissions.toString() + state.selfPermissions.toString() + state.members.toString()
     val title = if (elder && feature == HomeFeature.VOICES) "管理我的声音" else feature.title
+    if (feature == HomeFeature.MESSAGES || feature == HomeFeature.COMPOSE_MESSAGE) {
+        Dialog(
+            onDismissRequest = onClose,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            BackHandler(onBack = onClose)
+            Column(Modifier.fillMaxSize().background(Paper).safeDrawingPadding()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("家人留言", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onClose) { Text("返回") }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    models.messages?.let {
+                        MessagePanel(
+                            model = it,
+                            family = family,
+                            user = state.userId,
+                            elder = elder,
+                            unavailable = unavailable,
+                            manageLifecycle = false,
+                            selfName = state.userName,
+                            memberNames = state.members.associate { member -> member.userId to member.name }
+                        )
+                    } ?: NianNianEmptyState("留言暂不可用", "当前安装包未提供留言服务。")
+                }
+            }
+        }
+        return
+    }
     NianNianBottomSheet(title, onClose) {
         when (feature) {
             HomeFeature.VOICES -> org.example.niannian.feature.voice.LocalVoiceProfiles.current?.let {
@@ -204,12 +242,7 @@ internal fun HomeFeatureSheet(feature: HomeFeature, state: CompanionState, model
             HomeFeature.REPORTS -> WeeklyReportPanel(models.tools, family, subjects, elder, unavailable, authorization)
             HomeFeature.REMINDERS -> ReminderManagementPage(models.reminders, family, state.userId, state.userId,
                 enabled = !unavailable && !state.busy)
-            HomeFeature.MESSAGES -> {
-                HomeLetterComposer(state, models.messages, elder)
-                SettingsDivider()
-                HomeLetterList(state, models.messages)
-            }
-            HomeFeature.COMPOSE_MESSAGE -> HomeLetterComposer(state, models.messages, elder)
+            HomeFeature.MESSAGES, HomeFeature.COMPOSE_MESSAGE -> Unit
             HomeFeature.NOTIFICATIONS -> models.notifications?.let {
                 NotificationPanel(it, family, state.userId, subjects, unavailable, authorization, elder, manageLifecycle = false)
             }
