@@ -1,11 +1,16 @@
 package org.example.niannian.feature.family
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.example.niannian.core.common.parseApiInstant
 import org.example.niannian.feature.message.*
@@ -17,6 +22,25 @@ internal fun homeMessageItems(account: CompanionState, messages: MessageState): 
     if (homeFamily(account).isNotBlank() && !account.offline && account.error.isBlank() &&
         messages.family == homeFamily(account) && messages.user == account.userId && messages.error.isBlank())
         messages.items else emptyList()
+
+internal fun homeUnreadMessageCount(account: CompanionState, messages: MessageState): Int =
+    homeMessageItems(account, messages).count { it.isUnreadIncoming }
+
+@Composable
+internal fun UnreadRedDot(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    size: Dp = 9.dp
+) {
+    if (!visible) return
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Color(0xFFE53935))
+            .border(1.5.dp, Color(0xFFFFFDF9), CircleShape)
+    )
+}
 
 internal fun homeReceiptLabel(item: FamilyLetter): String {
     if (item.receipts.isEmpty()) return "暂无回执"

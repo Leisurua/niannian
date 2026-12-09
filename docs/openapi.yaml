@@ -2550,6 +2550,43 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
       description: Only the sender or a snapshotted recipient may read a message in the currently bound ACTIVE family. Recipient
         views include only their own receipt.
+    delete:
+      tags:
+      - Messages
+      summary: Delete
+      operationId: deleteMessage
+      parameters:
+      - name: message_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Message Id
+      responses:
+        '204':
+          description: Successful Response
+        '401':
+          description: Authentication, family scope or state rejected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Only the sender may delete their own message.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Message not found in the currently bound ACTIVE family.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+      description: Only the sender may delete their own message in the currently bound ACTIVE family.
   /message-deliveries/{delivery_id}/received:
     post:
       tags:

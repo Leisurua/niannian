@@ -7,19 +7,55 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.example.niannian.data.ApiFailure
 import org.json.JSONObject
+import java.time.Instant
+import java.util.UUID
 
 interface MessageGateway {
     suspend fun register(family: String)
     suspend fun list(family: String, box: String): List<JSONObject>
     suspend fun acknowledge(id: String, read: Boolean): JSONObject
     suspend fun send(family: String, role: String, text: String): JSONObject
+    suspend fun send(family: String, role: String, text: String, idempotencyKey: String): JSONObject =
+        send(family, role, text)
+    suspend fun delete(id: String) {}
 }
 
-data class FamilyLetter(val id: String, val text: String, val time: String, val outgoing: Boolean,
-    val receipts: List<Pair<String, String>>)
-data class MessageState(val family: String = "", val user: String = "", val busy: Boolean = false,
-    val items: List<FamilyLetter> = emptyList(), val notice: String = "", val sentVersion: Int = 0,
-    val error: String = "", val loaded: Boolean = false)
+enum class SendStatus { SENT, SENDING, FAILED }
+
+data class FamilyLetter(
+    val id: String,
+    val text: String,
+    val time: String,
+    val outgoing: Boolean,
+    val receipts: List<Pair<String, String>>,
+    val senderId: String = "",
+    val senderName: String = "",
+    val sendStatus: SendStatus = SendStatus.SENT,
+    val idempotencyKey: String = ""
+) {
+    val isRead: Boolean
+        get() = if (outgoing) receipts.any { it.second == "READ" }
+        else receipts.isNotEmpty() && receipts.all { it.second == "READ" }
+
+    val isUnreadIncoming: Boolean
+        get() = !outgoing && sendStatus == SendStatus.SENT && receipts.any { it.second != "READ" }
+}
+
+data class MessageState(
+    val family: String = "",
+    val user: String = "",
+    val busy: Boolean = false,
+    val loading: Boolean = false,
+    val items: List<FamilyLetter> = emptyList(),
+    val pendingItems: List<FamilyLetter> = emptyList(),
+    val notice: String = "",
+    val sentVersion: Int = 0,
+    val error: String = "",
+    val loaded: Boolean = false
+) {
+    val unreadCount: Int
+        get() = items.count { it.isUnreadIncoming }
+}
 
 class MessageModel(private val gateway: MessageGateway, private val elder: Boolean,
     private val scope: CoroutineScope? = null) : ViewModel() {
@@ -30,16 +66,17 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
     private var registered = false
     private var operation: Job? = null
     private var refreshJob: Job? = null
+    private var readJob: Job? = null
     private var polling: Job? = null
 
     fun clear() {
-        generation++; operation?.cancel(); refreshJob?.cancel(); polling?.cancel()
+        generation++; operation?.cancel(); refreshJob?.cancel(); readJob?.cancel(); polling?.cancel()
         registered = false; current.value = MessageState()
     }
 
     fun bind(family: String, user: String) {
         if (current.value.family == family && current.value.user == user && polling?.isActive == true) return
-        clear(); current.value = MessageState(family = family, user = user)
+        clear(); current.value = MessageState(family = family, user = user, loading = true)
         polling = tasks.launch { while (isActive) { refresh(); delay(3000) } }
     }
 
@@ -55,26 +92,33 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
         }
     }
 
-    private suspend fun runAction(stamp: Int, family: String, work: suspend () -> Unit) {
-        if (stamp != generation) return
-        try {
+    private suspend fun runAction(stamp: Int, family: String, clearOnError: Boolean = true, work: suspend () -> Unit): Boolean {
+        if (stamp != generation) return false
+        return try {
             if (!registered) {
                 gateway.register(family)
-                if (stamp != generation) return
+                if (stamp != generation) return false
                 registered = true
             }
             work()
+            true
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) {
-            if (stamp != generation) return
+            if (stamp != generation) return false
             registered = false
-            if (error is ApiFailure && error.status == 401) {
+            val unauthorized = error is ApiFailure && error.status == 401
+            if (unauthorized) {
                 polling?.cancel()
                 operation?.cancel()
             }
-            current.value = current.value.copy(items = emptyList(), loaded = false, error =
-                if (error is ApiFailure || error is IllegalArgumentException) error.message.orEmpty()
-                else "连接未完成，恢复后会自动补收。发送结果未确认时，请保留原内容重试。")
+            val message = if (error is ApiFailure || error is IllegalArgumentException) error.message.orEmpty()
+                else "连接未完成，恢复后会自动补收。发送结果未确认时，请点击重试。"
+            current.value = if (clearOnError || unauthorized) {
+                current.value.copy(items = emptyList(), loaded = false, loading = false, error = message)
+            } else {
+                current.value.copy(loading = false, error = message)
+            }
+            false
         }
     }
 
@@ -92,34 +136,174 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
                     }
                     receipt.getString("id") to receipt.getString("status")
                 }
-                items.add(FamilyLetter(row.getString("id"), row.getJSONObject("payload").getString("text"),
-                    row.getString("created_at"), box == "OUTBOX", statuses))
+                items.add(FamilyLetter(
+                    id = row.getString("id"),
+                    text = row.getJSONObject("payload").getString("text"),
+                    time = row.getString("created_at"),
+                    outgoing = box == "OUTBOX",
+                    receipts = statuses,
+                    senderId = row.optString("sender_user_id", ""),
+                    senderName = row.optString("sender_name", "")
+                ))
             }
         }
-        if (stamp == generation) current.value = current.value.copy(items = items.sortedByDescending { it.time },
-            loaded = true, error = "")
+        if (stamp == generation) current.value = current.value.copy(
+            items = items.sortedBy { it.time },
+            loaded = true,
+            loading = false,
+            error = ""
+        )
     }
 
     fun refresh() {
         val state = current.value
         if (state.busy || state.family.isBlank() || refreshJob?.isActive == true) return
         val stamp = generation
+        if (!state.loaded) current.value = state.copy(loading = true)
         refreshJob = tasks.launch { runAction(stamp, state.family) { load(stamp, state.family) } }
     }
 
-    fun send(text: String) = action { stamp, family ->
+    fun send(text: String) {
         val clean = text.trim()
-        require(clean.isNotEmpty() && clean.length <= 2000) { "请输入 1 到 2000 个字符。" }
-        gateway.send(family, if (elder) "CHILD" else "ELDER", clean)
-        if (stamp != generation) return@action
-        current.value = current.value.copy(notice = "留言已保存，等待家人接收。", sentVersion = current.value.sentVersion + 1)
-        load(stamp, family)
+        if (clean.isEmpty() || clean.length > 2000) return
+        if (current.value.busy || current.value.family.isBlank()) return
+        val key = UUID.randomUUID().toString()
+        val local = FamilyLetter(
+            id = "local-$key",
+            text = clean,
+            time = Instant.now().toString(),
+            outgoing = true,
+            receipts = emptyList(),
+            senderId = current.value.user,
+            sendStatus = SendStatus.SENDING,
+            idempotencyKey = key
+        )
+        val stamp = generation; val family = current.value.family
+        current.value = current.value.copy(
+            busy = true,
+            error = "",
+            notice = "",
+            pendingItems = current.value.pendingItems + local,
+            sentVersion = current.value.sentVersion + 1
+        )
+        operation = tasks.launch {
+            try {
+                refreshJob?.join()
+                val ok = runAction(stamp, family, clearOnError = false) {
+                    gateway.send(family, if (elder) "CHILD" else "ELDER", clean, key)
+                    if (stamp != generation) return@runAction
+                    current.value = current.value.copy(
+                        pendingItems = current.value.pendingItems.filterNot { it.id == local.id },
+                        notice = ""
+                    )
+                    load(stamp, family)
+                }
+                if (!ok && stamp == generation) {
+                    current.value = current.value.copy(
+                        pendingItems = current.value.pendingItems.map {
+                            if (it.id == local.id) it.copy(sendStatus = SendStatus.FAILED) else it
+                        }
+                    )
+                }
+            } finally {
+                if (stamp == generation) current.value = current.value.copy(busy = false)
+            }
+        }
+    }
+
+    fun retry(item: FamilyLetter) {
+        if (item.sendStatus != SendStatus.FAILED || current.value.busy || current.value.family.isBlank()) return
+        val stamp = generation; val family = current.value.family
+        val key = item.idempotencyKey.ifBlank { UUID.randomUUID().toString() }
+        current.value = current.value.copy(
+            busy = true,
+            error = "",
+            pendingItems = current.value.pendingItems.map {
+                if (it.id == item.id) it.copy(sendStatus = SendStatus.SENDING, idempotencyKey = key) else it
+            }
+        )
+        operation = tasks.launch {
+            try {
+                refreshJob?.join()
+                val ok = runAction(stamp, family, clearOnError = false) {
+                    gateway.send(family, if (elder) "CHILD" else "ELDER", item.text, key)
+                    if (stamp != generation) return@runAction
+                    current.value = current.value.copy(
+                        pendingItems = current.value.pendingItems.filterNot { it.id == item.id },
+                        notice = ""
+                    )
+                    load(stamp, family)
+                }
+                if (!ok && stamp == generation) {
+                    current.value = current.value.copy(
+                        pendingItems = current.value.pendingItems.map {
+                            if (it.id == item.id) it.copy(sendStatus = SendStatus.FAILED) else it
+                        }
+                    )
+                }
+            } finally {
+                if (stamp == generation) current.value = current.value.copy(busy = false)
+            }
+        }
+    }
+
+    fun delete(item: FamilyLetter) {
+        if (!item.outgoing) return
+        if (item.sendStatus != SendStatus.SENT) {
+            current.value = current.value.copy(
+                pendingItems = current.value.pendingItems.filterNot { it.id == item.id }
+            )
+            return
+        }
+        if (current.value.busy || current.value.family.isBlank()) return
+        val stamp = generation; val family = current.value.family
+        current.value = current.value.copy(busy = true, error = "")
+        operation = tasks.launch {
+            try {
+                refreshJob?.join()
+                runAction(stamp, family, clearOnError = false) {
+                    require(current.value.items.any { it.id == item.id })
+                    gateway.delete(item.id)
+                    if (stamp != generation) return@runAction
+                    current.value = current.value.copy(
+                        items = current.value.items.filterNot { it.id == item.id },
+                        notice = "已删除该条留言。"
+                    )
+                }
+            } finally {
+                if (stamp == generation) current.value = current.value.copy(busy = false)
+            }
+        }
     }
 
     fun read(item: FamilyLetter) = action { stamp, family ->
         require(!item.outgoing && current.value.items.any { it.id == item.id })
         for ((id, status) in item.receipts) if (status != "READ") gateway.acknowledge(id, true)
-        if (stamp == generation) { current.value = current.value.copy(notice = "已告诉家人：这条留言您已读过。"); load(stamp, family) }
+        if (stamp == generation) {
+            current.value = current.value.copy(notice = "已告诉家人：这条留言您已读过。")
+            load(stamp, family)
+        }
+    }
+
+    fun markAllRead() {
+        val state = current.value
+        if (state.family.isBlank() || readJob?.isActive == true) return
+        val unreadIds = state.items.filter { it.isUnreadIncoming }
+            .flatMap { it.receipts }
+            .filter { it.second != "READ" }
+            .map { it.first }
+        if (unreadIds.isEmpty()) return
+        val stamp = generation
+        val family = state.family
+        readJob = tasks.launch {
+            runAction(stamp, family, clearOnError = false) {
+                for (receiptId in unreadIds) {
+                    if (stamp != generation) return@runAction
+                    gateway.acknowledge(receiptId, true)
+                }
+                if (stamp == generation) load(stamp, family)
+            }
+        }
     }
 
     override fun onCleared() { clear(); super.onCleared() }
