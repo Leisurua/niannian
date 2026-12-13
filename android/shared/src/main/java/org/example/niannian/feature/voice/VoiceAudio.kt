@@ -65,7 +65,9 @@ class PcmPlayer {
     private val trackLock = Any()
     @Volatile private var playback: Playback? = null
 
-    fun start(started: () -> Unit, finished: () -> Unit, failed: (String) -> Unit) {
+    fun start(started: () -> Unit, finished: () -> Unit, failed: (String) -> Unit) = startAtRate(started, finished, failed, 1f)
+
+    private fun startAtRate(started: () -> Unit, finished: () -> Unit, failed: (String) -> Unit, rate: Float) {
         stop()
         val session = Playback(failed)
         playback = session
@@ -97,6 +99,7 @@ class PcmPlayer {
                         offset = primed
                         written += primed / 2
                         output.play()
+                        if (rate != 1f) output.playbackParams = android.media.PlaybackParams().setSpeed(rate).setPitch(1f)
                         playing = true
                     }
                     while (offset < size && playback === session) {
@@ -123,9 +126,9 @@ class PcmPlayer {
         append(data)
     }
 
-    fun playPreview(data: ByteArray, finished: () -> Unit, failed: (String) -> Unit) {
+    fun playPreview(data: ByteArray, finished: () -> Unit, failed: (String) -> Unit, rate: Float = 1f) {
         require(data.isNotEmpty() && data.size % 2 == 0)
-        start({}, finished, failed)
+        startAtRate({}, finished, failed, rate)
         append(data)
         finish()
     }

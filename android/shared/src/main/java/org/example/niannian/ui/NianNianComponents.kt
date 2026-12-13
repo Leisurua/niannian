@@ -1,14 +1,12 @@
 package org.example.niannian.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -25,87 +23,230 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import org.example.niannian.feature.family.NianNianIcons
 import java.time.LocalTime
 
 @Composable
-fun NianNianCard(modifier: Modifier = Modifier, color: Color = PaperCard, onClick: (() -> Unit)? = null,
-    padding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-    spacing: androidx.compose.ui.unit.Dp = 8.dp,
-    content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(24.dp)
+fun NianNianCard(
+    modifier: Modifier = Modifier,
+    color: Color = PaperCard,
+    onClick: (() -> Unit)? = null,
+    padding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+    spacing: Dp = 10.dp,
+    cornerRadius: Dp = 28.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    val shadowModifier = modifier
+        .fillMaxWidth()
+        .shadow(
+            elevation = 8.dp,
+            shape = shape,
+            ambientColor = Color(0x141C1C1E),
+            spotColor = Color(0x121C1C1E)
+        )
     val body: @Composable () -> Unit = {
-        Column(Modifier.padding(padding), verticalArrangement = Arrangement.spacedBy(spacing), content = content)
+        Column(
+            Modifier.padding(padding),
+            verticalArrangement = Arrangement.spacedBy(spacing),
+            content = content
+        )
     }
-    if (onClick == null) Surface(modifier.fillMaxWidth(), shape, color, shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, LineColor), content = body)
-    else Surface(onClick, modifier.fillMaxWidth(), shape = shape, color = color,
-        shadowElevation = 2.dp, border = BorderStroke(1.dp, LineColor), content = body)
+    if (onClick == null) {
+        Surface(shadowModifier, shape = shape, color = color, content = body)
+    } else {
+        Surface(onClick = onClick, modifier = shadowModifier, shape = shape, color = color, content = body)
+    }
 }
 
 @Composable
-fun NianNianHeroCard(content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(28.dp)
-    Column(Modifier.fillMaxWidth().shadow(5.dp, shape, ambientColor = Persimmon300, spotColor = Persimmon600).clip(shape)
-        .drawWithCache {
-            val gradient = Brush.linearGradient(0f to Color(0xFFFBE7D8), .65f to Color(0xFFF7DCC9),
-                1f to Color(0xFFF4D2BC), end = Offset(size.width * .42f, size.height))
-            val glow = Brush.radialGradient(listOf(Color.White.copy(alpha = .55f), Color.Transparent),
-                center = Offset(size.width - 48.dp.toPx(), 48.dp.toPx()), radius = 88.dp.toPx())
-            onDrawBehind { drawRect(gradient); drawRect(glow) }
+fun NianNianHeroCard(
+    modifier: Modifier = Modifier,
+    sage: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(32.dp)
+    val shadowColor = if (sage) Color(0x1F267A4B) else Color(0x1FD95520)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .shadow(12.dp, shape, ambientColor = shadowColor, spotColor = shadowColor)
+            .clip(shape)
+            .background(PaperCard)
+            .drawWithCache {
+                val wash = if (sage) {
+                    Brush.radialGradient(
+                        listOf(Sage100.copy(alpha = .75f), Color.Transparent),
+                        center = Offset(size.width * .88f, size.height * .08f),
+                        radius = size.width * .78f
+                    )
+                } else {
+                    Brush.radialGradient(
+                        listOf(Persimmon100.copy(alpha = .55f), Color.Transparent),
+                        center = Offset(size.width * .88f, size.height * .08f),
+                        radius = size.width * .78f
+                    )
+                }
+                val bottomWash = if (sage) {
+                    Brush.radialGradient(
+                        listOf(Sage50.copy(alpha = .9f), Color.Transparent),
+                        center = Offset(size.width * .12f, size.height * .95f),
+                        radius = size.width * .65f
+                    )
+                } else {
+                    Brush.radialGradient(
+                        listOf(Color(0xFFFFF5E8).copy(alpha = .8f), Color.Transparent),
+                        center = Offset(size.width * .12f, size.height * .95f),
+                        radius = size.width * .65f
+                    )
+                }
+                onDrawBehind {
+                    drawRect(wash)
+                    drawRect(bottomWash)
+                }
+            }
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        content = content
+    )
+}
+
+@Composable
+fun NianNianPrimaryButton(
+    label: String,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+    onClick: () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 58.dp),
+        enabled = enabled,
+        shape = CircleShape,
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp, pressedElevation = 1.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Persimmon500,
+            contentColor = Color.White,
+            disabledContainerColor = PaperDeep,
+            disabledContentColor = InkMute
+        )
+    ) {
+        if (icon != null) {
+            Icon(icon, null, Modifier.size(22.dp))
+            Spacer(Modifier.width(8.dp))
         }
-        .padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
-}
-
-@Composable
-fun NianNianPrimaryButton(label: String, modifier: Modifier = Modifier.fillMaxWidth(),
-    enabled: Boolean = true, icon: ImageVector? = null, onClick: () -> Unit) {
-    Button(onClick, modifier.heightIn(min = 52.dp), enabled, shape = CircleShape,
-        colors = ButtonDefaults.buttonColors(containerColor = Persimmon600, contentColor = Color.White)) {
-        if (icon != null) Icon(icon, null, Modifier.size(20.dp).padding(end = 2.dp))
-        Text(label, textAlign = TextAlign.Center)
+        Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
     }
 }
 
 @Composable
-fun NianNianSageButton(label: String, modifier: Modifier = Modifier.fillMaxWidth(),
-    enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick, modifier.heightIn(min = 46.dp), enabled, shape = CircleShape,
-        colors = ButtonDefaults.buttonColors(containerColor = Sage700, contentColor = Color.White)) { Text(label, textAlign = TextAlign.Center) }
+fun NianNianSageButton(
+    label: String,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+    onClick: () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 52.dp),
+        enabled = enabled,
+        shape = CircleShape,
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp, pressedElevation = 1.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Sage700,
+            contentColor = Color.White,
+            disabledContainerColor = PaperDeep,
+            disabledContentColor = InkMute
+        )
+    ) {
+        if (icon != null) {
+            Icon(icon, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+    }
 }
 
 @Composable
-internal fun SoftButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true,
-    color: Color = PaperCard, ink: Color = Ink, outline: Color = LineColor, onClick: () -> Unit) {
-    Surface(onClick, modifier.heightIn(min = 40.dp), enabled = enabled, shape = CircleShape,
-        color = color, contentColor = if (enabled) ink else InkMute, border = BorderStroke(1.dp, outline)) {
-        Box(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), contentAlignment = Alignment.Center) {
-            Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+internal fun SoftButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    color: Color = Paper,
+    ink: Color = Ink,
+    icon: ImageVector? = null,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 46.dp),
+        enabled = enabled,
+        shape = CircleShape,
+        color = if (enabled) color else PaperDeep.copy(alpha = .7f),
+        contentColor = if (enabled) ink else InkMute
+    ) {
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (icon != null) Icon(icon, null, Modifier.size(18.dp))
+                Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+            }
         }
     }
 }
 
 @Composable
-internal fun StatusTag(label: String, color: Color = Sage50, ink: Color = Sage700) {
+internal fun StatusTag(label: String, color: Color = Sage50, ink: Color = Sage700, icon: ImageVector? = null) {
     Surface(shape = CircleShape, color = color, contentColor = ink) {
-        Text(label, Modifier.padding(horizontal = 10.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall)
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) Icon(icon, null, Modifier.size(14.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall)
+        }
     }
 }
 
 @Composable
-internal fun SettingsDivider() = HorizontalDivider(thickness = .7.dp, color = LineColor.copy(alpha = .7f))
+internal fun SettingsDivider() = HorizontalDivider(thickness = 0.7.dp, color = LineColor.copy(alpha = .75f))
 
 @Composable
-internal fun SettingsRow(title: String, subtitle: String = "", enabled: Boolean = true,
-    onClick: (() -> Unit)? = null, trailing: @Composable () -> Unit = {
-        if (onClick != null) Text("›", fontSize = 23.sp, color = InkMute)
-    }) {
-    Row(Modifier.fillMaxWidth()
-        .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
-        .heightIn(min = 50.dp).padding(vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.weight(1f)) {
+internal fun SettingsRow(
+    title: String,
+    subtitle: String = "",
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+    iconBackground: Color = Paper,
+    iconTint: Color = InkSoft,
+    onClick: (() -> Unit)? = null,
+    trailing: @Composable () -> Unit = {
+        if (onClick != null) Icon(NianNianIcons.ChevronRight, null, Modifier.size(20.dp), tint = InkMute)
+    }
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
+            .heightIn(min = 58.dp)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        if (icon != null) {
+            Surface(
+                Modifier.size(42.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = iconBackground,
+                contentColor = iconTint
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, null, Modifier.size(20.dp))
+                }
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = if (enabled) Ink else InkMute)
             if (subtitle.isNotBlank()) Caption(subtitle)
         }
@@ -114,40 +255,92 @@ internal fun SettingsRow(title: String, subtitle: String = "", enabled: Boolean 
 }
 
 @Composable
-fun NianNianSwitchRow(title: String, checked: Boolean, subtitle: String = "", enabled: Boolean = true,
-    onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp)
-        .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
-        .padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
+fun NianNianSwitchRow(
+    title: String,
+    checked: Boolean,
+    subtitle: String = "",
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 58.dp)
+            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = if (enabled) Ink else InkMute)
             if (subtitle.isNotBlank()) Caption(subtitle)
         }
-        Switch(checked, onCheckedChange = null, enabled = enabled, colors = SwitchDefaults.colors(
-            checkedTrackColor = Sage700, checkedThumbColor = Color.White,
-            uncheckedTrackColor = PaperDeep, uncheckedThumbColor = Color.White, uncheckedBorderColor = LineColor))
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            enabled = enabled,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = Sage500,
+                checkedThumbColor = Color.White,
+                uncheckedTrackColor = PaperDeep,
+                uncheckedThumbColor = Color.White,
+                uncheckedBorderColor = Color.Transparent
+            )
+        )
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NianNianBottomSheet(title: String, close: () -> Unit, dismissEnabled: Boolean = true,
-    content: @Composable ColumnScope.() -> Unit) {
+fun NianNianBottomSheet(
+    title: String,
+    close: () -> Unit,
+    dismissEnabled: Boolean = true,
+    showCloseButton: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit
+) {
     val canDismiss by rememberUpdatedState(dismissEnabled)
-    ModalBottomSheet(onDismissRequest = { if (canDismiss) close() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true,
-            confirmValueChange = { it != SheetValue.Hidden || canDismiss }),
+    ModalBottomSheet(
+        onDismissRequest = { if (canDismiss) close() },
+        sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { it != SheetValue.Hidden || canDismiss }
+        ),
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissEnabled),
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp), containerColor = PaperCard,
-        scrimColor = Ink.copy(alpha = .44f), dragHandle = {
-            BottomSheetDefaults.DragHandle(width = 38.dp, height = 5.dp, color = LineColor)
-        }) {
-        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
-            .padding(start = 22.dp, end = 22.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, style = MaterialTheme.typography.headlineSmall)
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = PaperCard,
+        scrimColor = Color(0x521C1C1E),
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(width = 40.dp, height = 5.dp, color = PaperDeep)
+        }
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 24.dp, end = 24.dp, bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                if (dismissEnabled) {
+                    Surface(
+                        onClick = close,
+                        modifier = Modifier.size(36.dp),
+                        shape = CircleShape,
+                        color = Paper
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(NianNianIcons.Close, "关闭", Modifier.size(18.dp), tint = InkSoft)
+                        }
+                    }
+                }
+            }
             content()
-            SoftButton("关闭", Modifier.fillMaxWidth(), enabled = dismissEnabled, onClick = close)
+            if (showCloseButton) {
+                SoftButton("关闭", Modifier.fillMaxWidth(), enabled = dismissEnabled, onClick = close)
+            }
         }
     }
 }
@@ -155,20 +348,31 @@ fun NianNianBottomSheet(title: String, close: () -> Unit, dismissEnabled: Boolea
 @Composable
 fun NianNianEmptyState(title: String, message: String, orb: Boolean = false) {
     NianNianCard {
-        Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (orb) PersimmonCompanionOrb(66.dp, animated = false)
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (orb) PersimmonCompanionOrb(72.dp, animated = false)
             Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-            Text(message, color = InkSoft, textAlign = TextAlign.Center)
+            Text(message, style = MaterialTheme.typography.bodyMedium, color = InkSoft, textAlign = TextAlign.Center)
         }
     }
 }
 
 @Composable
 fun NianNianOfflineBanner(message: String, retry: (() -> Unit)? = null) {
-    NianNianCard(color = WarningBackground) {
-        Text(message, color = WarningInk, style = MaterialTheme.typography.bodyMedium)
-        if (retry != null) TextButton(onClick = retry) { Text("重新连接") }
+    NianNianCard(color = WarningBackground, cornerRadius = 24.dp) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(message, Modifier.weight(1f), color = WarningInk, style = MaterialTheme.typography.bodyMedium)
+            if (retry != null) {
+                SoftButton("重连", color = PaperCard, ink = WarningInk, onClick = retry)
+            }
+        }
     }
 }
 
@@ -176,18 +380,32 @@ fun NianNianOfflineBanner(message: String, retry: (() -> Unit)? = null) {
 @Composable
 fun NianNianTimePickerDialog(initial: LocalTime, close: () -> Unit, select: (LocalTime) -> Unit) {
     val picker = rememberTimePickerState(initial.hour, initial.minute, is24Hour = true)
-    AlertDialog(onDismissRequest = close, title = { Text("选择时间") },
+    AlertDialog(
+        onDismissRequest = close,
+        containerColor = PaperCard,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("选择时间", style = MaterialTheme.typography.headlineSmall) },
         text = { TimePicker(state = picker, layoutType = TimePickerLayoutType.Vertical) },
-        confirmButton = { TextButton(onClick = { select(LocalTime.of(picker.hour, picker.minute)); close() }) { Text("确定") } },
-        dismissButton = { TextButton(onClick = close) { Text("取消") } })
+        confirmButton = {
+            SoftButton("确定", color = MaterialTheme.colorScheme.primary, ink = Color.White) {
+                select(LocalTime.of(picker.hour, picker.minute))
+                close()
+            }
+        },
+        dismissButton = { SoftButton("取消", onClick = close) }
+    )
 }
 
 @Composable
 internal fun TimeChoice(label: String, value: String, change: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text("$label · $value") }
-    if (open) NianNianTimePickerDialog(runCatching { LocalTime.parse(value) }.getOrDefault(LocalTime.of(8, 0)),
-        { open = false }) { change(it.toString()) }
+    SoftButton("$label · $value", Modifier.fillMaxWidth(), color = Paper, ink = Ink) { open = true }
+    if (open) {
+        NianNianTimePickerDialog(
+            runCatching { LocalTime.parse(value) }.getOrDefault(LocalTime.of(8, 0)),
+            { open = false }
+        ) { change(it.toString()) }
+    }
 }
 
 @Composable
@@ -198,23 +416,47 @@ internal fun Caption(text: String) {
 @Composable
 internal fun PageTitle(title: String, subtitle: String = "") {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineMedium)
+        Text(title, style = MaterialTheme.typography.displaySmall, color = Ink)
         if (subtitle.isNotBlank()) Caption(subtitle)
     }
 }
 
 @Composable
-internal fun <T> Choices(values: List<Pair<T, String>>, selected: T, badges: Map<T, Int> = emptyMap(), onSelect: (T) -> Unit) {
-    Row(Modifier.fillMaxWidth().selectableGroup().background(PaperDeep, CircleShape).padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+internal fun <T> Choices(
+    values: List<Pair<T, String>>,
+    selected: T,
+    badges: Map<T, Int> = emptyMap(),
+    onSelect: (T) -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .selectableGroup()
+            .background(Paper, CircleShape)
+            .padding(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
         values.forEach { (value, label) ->
             val active = selected == value
-            Box(Modifier.weight(1f).clip(CircleShape).background(if (active) PaperCard else Color.Transparent)
-                .selectable(active, role = Role.Tab) { onSelect(value) }.heightIn(min = 42.dp)
-                .padding(horizontal = 4.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-                val badge = badges[value]?.takeIf { it > 0 }?.let { " (${if (it > 99) "99+" else it})" }.orEmpty()
-                Text(label + badge, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium,
-                    color = if (active) Ink else InkSoft)
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .clip(CircleShape)
+                    .selectable(active, role = Role.Tab) { onSelect(value) },
+                shape = CircleShape,
+                color = if (active) PaperCard else Color.Transparent,
+                shadowElevation = if (active) 2.dp else 0.dp
+            ) {
+                Box(Modifier.padding(horizontal = 6.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    val badge = badges[value]?.takeIf { it > 0 }?.let { " (${if (it > 99) "99+" else it})" }.orEmpty()
+                    Text(
+                        label + badge,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (active) Ink else InkSoft
+                    )
+                }
             }
         }
     }
@@ -222,21 +464,47 @@ internal fun <T> Choices(values: List<Pair<T, String>>, selected: T, badges: Map
 
 @Composable
 internal fun Field(value: String, change: (String) -> Unit, label: String, single: Boolean = true) {
-    OutlinedTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = single,
-        minLines = if (single) 1 else 3, maxLines = if (single) 1 else 6, shape = RoundedCornerShape(15.dp),
-        colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = Paper, focusedContainerColor = PaperCard,
-            unfocusedBorderColor = LineColor))
+    OutlinedTextField(
+        value = value,
+        onValueChange = change,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
+        singleLine = single,
+        minLines = if (single) 1 else 3,
+        maxLines = if (single) 1 else 6,
+        shape = RoundedCornerShape(18.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            unfocusedContainerColor = Paper,
+            focusedContainerColor = PaperCard,
+            unfocusedBorderColor = Color.Transparent,
+            focusedBorderColor = MaterialTheme.colorScheme.primary
+        )
+    )
 }
 
 @Composable
-internal fun Confirm(title: String, explanation: String, close: () -> Unit, label: String = "确认",
-    enabled: Boolean = true, action: () -> Unit) {
-    AlertDialog(onDismissRequest = close, containerColor = PaperCard, shape = RoundedCornerShape(26.dp),
-        title = { Text(title, style = MaterialTheme.typography.headlineSmall) }, text = {
-        Box(Modifier.verticalScroll(rememberScrollState())) { Text(explanation) }
-    }, confirmButton = {
-        val color = if (label.contains("撤回") || label.contains("删除")) Danger else MaterialTheme.colorScheme.primary
-        SoftButton(label, enabled = enabled, color = color, ink = Color.White, outline = color) { action(); close() }
-    }, dismissButton = { SoftButton("取消", onClick = close) })
+internal fun Confirm(
+    title: String,
+    explanation: String,
+    close: () -> Unit,
+    label: String = "确认",
+    enabled: Boolean = true,
+    action: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = close,
+        containerColor = PaperCard,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text(title, style = MaterialTheme.typography.headlineSmall) },
+        text = {
+            Box(Modifier.verticalScroll(rememberScrollState())) {
+                Text(explanation, style = MaterialTheme.typography.bodyMedium, color = InkSoft)
+            }
+        },
+        confirmButton = {
+            val color = if (label.contains("撤回") || label.contains("删除")) Danger else MaterialTheme.colorScheme.primary
+            SoftButton(label, enabled = enabled, color = color, ink = Color.White) { action(); close() }
+        },
+        dismissButton = { SoftButton("取消", onClick = close) }
+    )
 }
-

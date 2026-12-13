@@ -22,7 +22,8 @@ fun PersimmonCompanionOrb(
     size: Dp = 148.dp,
     phase: CompanionPhase = CompanionPhase.IDLE,
     modifier: Modifier = Modifier,
-    animated: Boolean = true
+    animated: Boolean = true,
+    showRipples: Boolean = true,
 ) {
     val listening = phase == CompanionPhase.LISTENING
     val mouth = if (phase == CompanionPhase.SPEAKING) speakingMouth() else 0f
@@ -42,7 +43,7 @@ fun PersimmonCompanionOrb(
             val center = Offset(w / 2f, h / 2f)
             val baseRadius = w * 0.31f
 
-            listOf(0f, 0.33f, 0.66f).forEach { phaseOffset ->
+            if (showRipples) listOf(0f, 0.33f, 0.66f).forEach { phaseOffset ->
                 val p = (rippleProgress + phaseOffset) % 1f
                 val r = baseRadius * (0.95f + p * 0.85f)
                 val alpha = (1f - p) * 0.45f

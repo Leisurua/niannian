@@ -217,7 +217,7 @@ class ReminderLedger(private val store: ReminderStore, private val clock: () -> 
         val next = item?.optJSONObject("next_action")
         if (next != null) { item.put("action", next); item.remove("next_action") }
         else item?.optJSONObject("action")?.put("failed", true)
-        data.put("notice", "反馈未被服务端确认，请联网核对；不会自动覆盖原记录。")
+        data.put("notice", "这次记录还没同步，请连上网络再核对。原来的记录会保留。")
     }
     suspend fun manualRetry(key: String) = transaction { data, now ->
         val item = data.getJSONObject("occurrences").getJSONObject(key)

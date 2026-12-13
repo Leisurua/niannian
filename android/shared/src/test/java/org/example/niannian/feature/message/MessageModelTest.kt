@@ -123,11 +123,13 @@ class MessageModelTest {
         assertTrue(model.state.value.items.isEmpty()); assertEquals("", model.state.value.user)
     }
 
-    @Test fun markAllReadMarksUnreadIncomingMessagesAndClearsUnreadCount() = runBlocking {
+    @Test fun onlyVisibleIncomingMessagesAreMarkedRead() = runBlocking {
         val gateway = Gateway(); val model = MessageModel(gateway, false, this)
         model.bind("family", "child"); yield(); yield()
         assertEquals(1, model.state.value.unreadCount)
-        model.markAllRead(); yield(); yield()
+        model.markVisibleRead(setOf("a-letter-outside-this-conversation")); yield()
+        assertEquals(1, model.state.value.unreadCount)
+        model.markVisibleRead(setOf(model.state.value.items.single().id)); yield(); yield()
         assertEquals(0, model.state.value.unreadCount)
         assertTrue(model.state.value.items.single().isRead)
         assertEquals(listOf(false, true), gateway.receipts)

@@ -24,7 +24,7 @@ data class RemoteAvatar(val id: String, val family: String, val user: String, va
         "STYLIZING" -> "正在把照片转成动漫立绘"
         "PREPARING" -> "正在抠图并整理构图"
         "RENDERING" -> "正在制作表情和动作"
-        "READY" -> "制作完成，请预览并确认"
+        "READY" -> "形象做好了，请查看并确认"
         "ACTIVE" -> "已确认的陪伴形象"
         "FAILED" -> "制作未完成，请重新选择照片"
         else -> "任务已取消"
@@ -102,7 +102,7 @@ class AvatarGenerationModel(private val gateway: AvatarGenerationGateway,
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) {
             if (valid()) { candidate = null; current.value = current.value.copy(photo = null, job = null, preview = null,
-                available = false, message = "暂时无法读取制作状态或授权，请联网后重试；服务端任务不会自动重发。") }
+                available = false, message = "暂时无法查看制作进度或授权，请联网后再试。") }
         }
     }
     fun selectedPhoto(bytes: ByteArray) {
@@ -173,7 +173,7 @@ class AvatarGenerationModel(private val gateway: AvatarGenerationGateway,
                 gateway.call("/v1/avatar-jobs/${job.id}", "DELETE")
                 if (stamp == generation) {
                     removeLocal(job.checksum); candidate = null
-                    current.value = current.value.copy(job = null, preview = null, message = "任务已取消，服务端照片与角色资源将清理。")
+                    current.value = current.value.copy(job = null, preview = null, message = "已取消制作，上传的照片和生成的形象将被清理。")
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (stamp == generation) current.value = current.value.copy(message = "取消未确认，请刷新后重试。") }

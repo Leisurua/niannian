@@ -10,6 +10,20 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 object NianNianIcons {
+    val Volume = strokeIcon("Volume") {
+        strokePath {
+            moveTo(3f, 9f); horizontalLineTo(7f); lineTo(12f, 5f)
+            verticalLineTo(19f); lineTo(7f, 15f); horizontalLineTo(3f); close()
+            moveTo(16f, 9f); quadTo(19f, 12f, 16f, 15f)
+            moveTo(19f, 6f); quadTo(25f, 12f, 19f, 18f)
+        }
+    }
+    val Plus = strokeIcon("Plus") {
+        strokePath {
+            moveTo(12f, 5f); verticalLineTo(19f)
+            moveTo(5f, 12f); horizontalLineTo(19f)
+        }
+    }
     val User = strokeIcon("User") {
         strokePath {
             moveTo(16f, 8f); arcTo(4f, 4f, 0f, true, true, 8f, 8f)
@@ -97,6 +111,19 @@ object NianNianIcons {
             horizontalLineTo(15f)
             moveTo(12f, 4f)
             verticalLineTo(20f)
+        }
+    }
+
+    val Cloud = strokeIcon("Cloud") {
+        strokePath {
+            moveTo(7f, 18f)
+            curveTo(4.2f, 18f, 3f, 16.2f, 3f, 14f)
+            curveTo(3f, 11.7f, 5f, 10f, 7.3f, 10.1f)
+            curveTo(8.1f, 6.9f, 11f, 5f, 14.2f, 6f)
+            curveTo(16.6f, 6.7f, 18f, 8.5f, 18.2f, 10.7f)
+            curveTo(20f, 10.9f, 21f, 12.5f, 21f, 14.4f)
+            curveTo(21f, 16.5f, 19.4f, 18f, 17.2f, 18f)
+            close()
         }
     }
 
@@ -363,6 +390,31 @@ object NianNianIcons {
         }
     }
 
+    val Eye = strokeIcon("Eye") {
+        strokePath {
+            moveTo(2f, 12f)
+            curveTo(7f, 4f, 17f, 4f, 22f, 12f)
+            curveTo(17f, 20f, 7f, 20f, 2f, 12f)
+            close()
+            moveTo(15f, 12f)
+            curveTo(15f, 16f, 9f, 16f, 9f, 12f)
+            curveTo(9f, 8f, 15f, 8f, 15f, 12f)
+        }
+    }
+
+    val EyeOff = strokeIcon("EyeOff") {
+        strokePath {
+            moveTo(3f, 3f)
+            lineTo(21f, 21f)
+            moveTo(9f, 6.5f)
+            curveTo(14f, 5f, 19f, 7.5f, 22f, 12f)
+            curveTo(21f, 13.5f, 20f, 14.5f, 19f, 15.5f)
+            moveTo(6f, 8f)
+            curveTo(4.5f, 9f, 3f, 10.5f, 2f, 12f)
+            curveTo(6f, 18f, 12f, 19f, 16.5f, 17.5f)
+        }
+    }
+
     val Close: ImageVector = strokeIcon("Close", 2.6f) {
         strokePath(2.6f) {
             moveTo(18f, 6f)
@@ -391,4 +443,220 @@ object NianNianIcons {
             moveTo(15f, 14f); verticalLineTo(14.01f)
         }
     }
+
+    val Send: ImageVector = strokeIcon("Send", 2.1f) {
+        strokePath(2.1f) {
+            moveTo(22f, 2f)
+            lineTo(11f, 13f)
+            moveTo(22f, 2f)
+            lineTo(15f, 22f)
+            lineTo(11f, 13f)
+            lineTo(2f, 9f)
+            close()
+        }
+    }
+
+    val Sparkles: ImageVector = strokeIcon("Sparkles", 2f) {
+        strokePath(2f) {
+            moveTo(12f, 3f)
+            lineTo(13.8f, 8.2f)
+            lineTo(19f, 10f)
+            lineTo(13.8f, 11.8f)
+            lineTo(12f, 17f)
+            lineTo(10.2f, 11.8f)
+            lineTo(5f, 10f)
+            lineTo(10.2f, 8.2f)
+            close()
+            moveTo(19f, 16f); verticalLineTo(20f)
+            moveTo(17f, 18f); horizontalLineTo(21f)
+        }
+    }
+
+    val Copy: ImageVector = strokeIcon("Copy", 2f) {
+        strokePath(2f) {
+            moveTo(9f, 9f)
+            horizontalLineTo(19f)
+            arcTo(2f, 2f, 0f, false, true, 21f, 11f)
+            verticalLineTo(20f)
+            arcTo(2f, 2f, 0f, false, true, 19f, 22f)
+            horizontalLineTo(9f)
+            arcTo(2f, 2f, 0f, false, true, 7f, 20f)
+            verticalLineTo(11f)
+            arcTo(2f, 2f, 0f, false, true, 9f, 9f)
+            close()
+            moveTo(5f, 15f)
+            horizontalLineTo(4f)
+            arcTo(2f, 2f, 0f, false, true, 2f, 13f)
+            verticalLineTo(4f)
+            arcTo(2f, 2f, 0f, false, true, 4f, 2f)
+            horizontalLineTo(13f)
+            arcTo(2f, 2f, 0f, false, true, 15f, 4f)
+            verticalLineTo(5f)
+        }
+    }
+
+    val CheckCheck: ImageVector = strokeIcon("CheckCheck", 2.2f) {
+        strokePath(2.2f) {
+            moveTo(18f, 6f)
+            lineTo(7f, 17f)
+            lineTo(2f, 12f)
+            moveTo(22f, 10f)
+            lineTo(14.5f, 17.5f)
+            lineTo(13f, 16f)
+        }
+    }
+
+    val Shield: ImageVector = strokeIcon("Shield", 2f) {
+        strokePath(2f) {
+            moveTo(12f, 22f)
+            curveTo(12f, 22f, 20f, 18f, 20f, 12f)
+            verticalLineTo(5f)
+            lineTo(12f, 2f)
+            lineTo(4f, 5f)
+            verticalLineTo(12f)
+            curveTo(4f, 18f, 12f, 22f, 12f, 22f)
+            close()
+        }
+    }
+
+    val ShieldAlert: ImageVector = strokeIcon("ShieldAlert", 2.1f) {
+        strokePath(2.1f) {
+            moveTo(12f, 22f)
+            curveTo(12f, 22f, 20f, 18f, 20f, 12f)
+            verticalLineTo(5f)
+            lineTo(12f, 2f)
+            lineTo(4f, 5f)
+            verticalLineTo(12f)
+            curveTo(4f, 18f, 12f, 22f, 12f, 22f)
+            close()
+            moveTo(12f, 8f); verticalLineTo(12f)
+            moveTo(12f, 16f); verticalLineTo(16.01f)
+        }
+    }
+
+    val ChevronLeft: ImageVector = strokeIcon("ChevronLeft", 2.2f) {
+        strokePath(2.2f) {
+            moveTo(15f, 18f)
+            lineTo(9f, 12f)
+            lineTo(15f, 6f)
+        }
+    }
+
+    val Clock: ImageVector = strokeIcon("Clock", 2f) {
+        strokePath(2f) {
+            moveTo(22f, 12f)
+            arcTo(10f, 10f, 0f, true, true, 2f, 12f)
+            arcTo(10f, 10f, 0f, true, true, 22f, 12f)
+            moveTo(12f, 6f); verticalLineTo(12f); lineTo(16f, 14f)
+        }
+    }
+
+    val Calendar: ImageVector = strokeIcon("Calendar", 2f) {
+        strokePath(2f) {
+            moveTo(5f, 4f); horizontalLineTo(19f)
+            arcTo(2f, 2f, 0f, false, true, 21f, 6f)
+            verticalLineTo(20f)
+            arcTo(2f, 2f, 0f, false, true, 19f, 22f)
+            horizontalLineTo(5f)
+            arcTo(2f, 2f, 0f, false, true, 3f, 20f)
+            verticalLineTo(6f)
+            arcTo(2f, 2f, 0f, false, true, 5f, 4f)
+            close()
+            moveTo(16f, 2f); verticalLineTo(6f)
+            moveTo(8f, 2f); verticalLineTo(6f)
+            moveTo(3f, 10f); horizontalLineTo(21f)
+        }
+    }
+
+    val MapPin: ImageVector = strokeIcon("MapPin", 2f) {
+        strokePath(2f) {
+            moveTo(20f, 10f)
+            curveTo(20f, 16f, 12f, 22f, 12f, 22f)
+            curveTo(12f, 22f, 4f, 16f, 4f, 10f)
+            arcTo(8f, 8f, 0f, true, true, 20f, 10f)
+            close()
+            moveTo(15f, 10f)
+            arcTo(3f, 3f, 0f, true, true, 9f, 10f)
+            arcTo(3f, 3f, 0f, true, true, 15f, 10f)
+        }
+    }
+
+    val Wind: ImageVector = strokeIcon("Wind", 2f) {
+        strokePath(2f) {
+            moveTo(17.7f, 7.7f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 19.5f, 12f)
+            horizontalLineTo(2f)
+            moveTo(9.6f, 4.6f)
+            arcTo(2f, 2f, 0f, true, true, 11f, 8f)
+            horizontalLineTo(2f)
+            moveTo(12.6f, 19.4f)
+            arcTo(2f, 2f, 0f, true, false, 14f, 16f)
+            horizontalLineTo(2f)
+        }
+    }
+
+    val Thermometer: ImageVector = strokeIcon("Thermometer", 2f) {
+        strokePath(2f) {
+            moveTo(14f, 14.76f)
+            verticalLineTo(3.5f)
+            arcTo(2f, 2f, 0f, false, false, 10f, 3.5f)
+            verticalLineTo(14.76f)
+            arcTo(4f, 4f, 0f, true, false, 14f, 14.76f)
+            close()
+        }
+    }
+
+    val RefreshCw: ImageVector = strokeIcon("RefreshCw", 2f) {
+        strokePath(2f) {
+            moveTo(21f, 3f); verticalLineTo(8f); horizontalLineTo(16f)
+            moveTo(3f, 21f); verticalLineTo(16f); horizontalLineTo(8f)
+            moveTo(21f, 8f)
+            arcTo(9f, 9f, 0f, false, false, 5.6f, 5.6f)
+            lineTo(3f, 8f)
+            moveTo(3f, 16f)
+            arcTo(9f, 9f, 0f, false, false, 18.4f, 18.4f)
+            lineTo(21f, 16f)
+        }
+    }
+
+    val LogOut: ImageVector = strokeIcon("LogOut", 2f) {
+        strokePath(2f) {
+            moveTo(9f, 21f); horizontalLineTo(5f)
+            arcTo(2f, 2f, 0f, false, true, 3f, 19f)
+            verticalLineTo(5f)
+            arcTo(2f, 2f, 0f, false, true, 5f, 3f)
+            horizontalLineTo(9f)
+            moveTo(16f, 17f); lineTo(21f, 12f); lineTo(16f, 7f)
+            moveTo(21f, 12f); horizontalLineTo(9f)
+        }
+    }
+
+    val RotateCcw: ImageVector = strokeIcon("RotateCcw", 2f) {
+        strokePath(2f) {
+            moveTo(3f, 12f)
+            arcTo(9f, 9f, 0f, true, false, 9f, 3.3f)
+            lineTo(3f, 8f)
+            moveTo(3f, 3f); verticalLineTo(8f); horizontalLineTo(8f)
+        }
+    }
+
+    val VolumeOff: ImageVector = strokeIcon("VolumeOff", 2f) {
+        strokePath(2f) {
+            moveTo(11f, 5f); lineTo(6f, 9f); horizontalLineTo(2f); verticalLineTo(15f); horizontalLineTo(6f); lineTo(11f, 19f); close()
+            moveTo(22f, 9f); lineTo(16f, 15f)
+            moveTo(16f, 9f); lineTo(22f, 15f)
+        }
+    }
+
+    val StopSquare: ImageVector = ImageVector.Builder(
+        name = "StopSquare",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(7f, 7f); horizontalLineTo(17f); verticalLineTo(17f); horizontalLineTo(7f); close()
+        }
+    }.build()
 }

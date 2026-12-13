@@ -1,8 +1,13 @@
 package org.example.niannian.feature.message
 
+import androidx.compose.animation.Crossfade
+import kotlinx.coroutines.delay
+import org.example.niannian.ui.LocalSlatePalette
+import org.example.niannian.ui.LocalSlatePageVisible
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -13,6 +18,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -20,17 +26,25 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -44,19 +58,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private val ChatPaper = Color(0xFFF6F1EA)
-private val ChatPaperDeep = Color(0xFFEFE7DC)
-private val ChatPaperCard = Color(0xFFFFFDF9)
-private val ChatInk = Color(0xFF2A2420)
-private val ChatInkSoft = Color(0xFF5C524A)
-private val ChatInkMute = Color(0xFF857A70)
-private val ChatLine = Color(0xFFE6DDD1)
-private val ChatPersimmon50 = Color(0xFFFBEDE5)
-private val ChatPersimmon100 = Color(0xFFF6D9C8)
-private val ChatPersimmon600 = Color(0xFFB0532D)
-private val ChatPersimmon700 = Color(0xFF8F4224)
-private val ChatSage50 = Color(0xFFEEF1EA)
-private val ChatSage700 = Color(0xFF4C5A42)
 private val ChatErrorBg = Color(0xFFFDECEA)
 private val ChatErrorText = Color(0xFFB3261E)
 
@@ -70,8 +71,12 @@ fun MessagePanel(
     unavailable: Boolean,
     manageLifecycle: Boolean = true,
     selfName: String = "",
-    memberNames: Map<String, String> = emptyMap()
+    memberNames: Map<String, String> = emptyMap(),
+    showConnectionPulse: Boolean = true,
+    bottomDockPadding: Dp = 12.dp,
+    recipientHint: String = "",
 ) {
+    val palette = LocalSlatePalette.current
     val state by model.state.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var draft by remember(family, user) { mutableStateOf("") }
@@ -93,10 +98,27 @@ fun MessagePanel(
         }
     }
 
-    // Auto-mark unread incoming messages as read when the chat page is opened or receives new messages
-    LaunchedEffect(family, user, state.unreadCount, unavailable) {
-        if (!unavailable && state.family == family && state.user == user && state.unreadCount > 0) {
-            model.markAllRead()
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+    val pageVisible = LocalSlatePageVisible.current
+    val visibleUnread by remember(listState, state.items) {
+        derivedStateOf {
+            val layout = listState.layoutInfo
+            val unread = state.items.filter(FamilyLetter::isUnreadIncoming).mapTo(hashSetOf()) { it.id }
+            layout.visibleItemsInfo.filter { item ->
+                item.key in unread && item.offset >= layout.viewportStartOffset &&
+                    (item.offset + item.size <= layout.viewportEndOffset ||
+                        item.size > layout.viewportEndOffset - layout.viewportStartOffset)
+            }.mapTo(hashSetOf()) { it.key as String }
+        }
+    }
+    LaunchedEffect(family, user, visibleUnread, pageVisible, unavailable, lifecycleState, state.family, state.user) {
+        if (!unavailable && pageVisible && lifecycleState == Lifecycle.State.RESUMED &&
+            state.family == family && state.user == user && visibleUnread.isNotEmpty()) {
+            delay(320)
+            while (true) {
+                model.markVisibleRead(visibleUnread)
+                delay(3000)
+            }
         }
     }
 
@@ -115,13 +137,13 @@ fun MessagePanel(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(ChatPaper),
+                .background(palette.sheetBg),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = if (unavailable) "当前连接暂不可用，恢复后将自动同步家人留言。" else "正在连接家人留言…",
-                color = ChatInkSoft,
-                fontSize = if (elder) 17.sp else 15.sp,
+                color = palette.inkSoft,
+                fontSize = if (elder) 16.sp else 14.5.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(24.dp)
             )
@@ -139,19 +161,18 @@ fun MessagePanel(
     pendingDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            containerColor = ChatPaperCard,
+            containerColor = palette.sheetBg,
             title = {
                 Text(
                     text = "删除这条留言？",
-                    fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
-                    color = ChatInk
+                    color = palette.ink
                 )
             },
             text = {
                 Text(
                     text = "删除后，自己和家人的聊天记录中都将不再显示这条留言。",
-                    color = ChatInkSoft,
+                    color = palette.inkSoft,
                     fontSize = 15.sp,
                     lineHeight = 22.sp
                 )
@@ -173,26 +194,28 @@ fun MessagePanel(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDelete = null }) {
-                    Text("取消", color = ChatInkSoft)
+                    Text("取消", color = palette.inkSoft)
                 }
             }
         )
     }
 
+    val density = LocalDensity.current
+    val imeOpen = WindowInsets.ime.getBottom(density) > 0
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ChatPaper)
-            .imePadding()
+            .background(palette.sheetBg)
     ) {
-        // Error banner (non-blocking)
+        if (showConnectionPulse && state.error.isBlank()) org.example.niannian.ui.ConnectionPulse()
         if (state.error.isNotBlank()) {
             Surface(
                 color = ChatErrorBg,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(14.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(16.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -202,9 +225,9 @@ fun MessagePanel(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = state.error,
+                        text = "留言暂时没有同步，请稍后再试。",
                         color = ChatErrorText,
-                        fontSize = 13.5.sp,
+                        fontSize = 13.sp,
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(8.dp))
@@ -226,7 +249,6 @@ fun MessagePanel(
         ) {
             when {
                 !state.loaded && allMessages.isEmpty() && state.error.isBlank() -> {
-                    // Initial Loading State
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -235,21 +257,20 @@ fun MessagePanel(
                         verticalArrangement = Arrangement.Center
                     ) {
                         CircularProgressIndicator(
-                            color = ChatPersimmon600,
-                            strokeWidth = 3.dp,
-                            modifier = Modifier.size(36.dp)
+                            color = palette.buttonBg,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(32.dp)
                         )
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(12.dp))
                         Text(
                             text = "正在加载家人留言…",
-                            color = ChatInkSoft,
-                            fontSize = if (elder) 17.sp else 15.sp
+                            color = palette.inkSoft,
+                            fontSize = if (elder) 16.sp else 14.sp
                         )
                     }
                 }
 
                 state.loaded && allMessages.isEmpty() && state.error.isBlank() -> {
-                    // Warm Empty State
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -259,33 +280,32 @@ fun MessagePanel(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(72.dp)
+                                .size(64.dp)
                                 .clip(CircleShape)
-                                .background(ChatPersimmon50),
+                                .background(palette.subSurface),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = NianNianIcons.MessageCircle,
                                 contentDescription = null,
-                                tint = ChatPersimmon600,
-                                modifier = Modifier.size(34.dp)
+                                tint = palette.ink,
+                                modifier = Modifier.size(28.dp)
                             )
                         }
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(14.dp))
                         Text(
                             text = "还没有家人留言",
-                            fontFamily = FontFamily.Serif,
                             fontWeight = FontWeight.Bold,
-                            fontSize = if (elder) 22.sp else 19.sp,
-                            color = ChatInk
+                            fontSize = if (elder) 19.sp else 17.sp,
+                            color = palette.ink
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(6.dp))
                         Text(
-                            text = if (elder) "想念家人时，随时在这里给他们留一句话吧，\n家人打开就能看到您的消息。"
-                            else "给长辈发一句温暖的问候吧，\n无论远近，这份牵挂都能及时送达。",
-                            color = ChatInkSoft,
-                            fontSize = if (elder) 16.sp else 14.5.sp,
-                            lineHeight = if (elder) 24.sp else 22.sp,
+                            text = if (elder) "想念家人时，随时在这里留一句话，家人打开就能看到。"
+                            else "给长辈发一句温暖的问候吧，消息会自动同步已读回执。",
+                            color = palette.inkSoft,
+                            fontSize = if (elder) 15.sp else 13.5.sp,
+                            lineHeight = if (elder) 22.sp else 20.sp,
                             textAlign = TextAlign.Center
                         )
                     }
@@ -295,7 +315,7 @@ fun MessagePanel(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         itemsIndexed(
@@ -328,56 +348,74 @@ fun MessagePanel(
         }
 
         // Bottom Composer Area
-        Surface(
-            color = ChatPaperCard,
-            shadowElevation = 6.dp,
-            modifier = Modifier.fillMaxWidth()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.sheetBg)
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+                .padding(bottom = if (imeOpen) 8.dp else bottomDockPadding)
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                HorizontalDivider(color = ChatLine, thickness = 1.dp)
-
-                // Elder quick-reply chips
-                if (elder) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf("我很好，不用担心。", "方便时请给我打个电话。", "记得按时吃饭。").forEach { quick ->
-                            Surface(
-                                shape = CircleShape,
-                                color = ChatPersimmon50,
-                                border = BorderStroke(1.dp, ChatPersimmon100),
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(enabled = !state.busy) { draft = quick }
-                            ) {
-                                Text(
-                                    text = quick,
-                                    color = ChatPersimmon700,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
+            // Elder quick-reply chips
+            if (elder) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.Bottom,
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
+                    listOf("我很好，不用担心。", "方便时请给我打个电话。", "记得按时吃饭。").forEach { quick ->
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(palette.subSurface)
+                                .clickable(enabled = !state.busy) { draft = quick }
+                                .padding(horizontal = 13.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = quick,
+                                color = palette.ink,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            }
+
+            val hintText = recipientHint.takeIf { it.isNotBlank() }
+                ?: if (elder) "给家人回一句留言…" else "给长辈写一句留言…"
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = if (elder) 48.dp else 44.dp)
+                        .clip(CircleShape)
+                        .background(palette.subSurface)
+                        .border(1.dp, palette.line, CircleShape)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (draft.isEmpty()) {
+                        Text(
+                            text = hintText,
+                            color = palette.inkMute,
+                            fontSize = if (elder) 15.5.sp else 14.sp,
+                            maxLines = 1,
+                        )
+                    }
+                    BasicTextField(
                         value = draft,
                         onValueChange = { draft = it.take(2000) },
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .onPreviewKeyEvent { event ->
                                 if (event.type == KeyEventType.KeyDown &&
                                     (event.key == Key.Enter || event.key == Key.NumPadEnter) &&
@@ -387,57 +425,42 @@ fun MessagePanel(
                                     true
                                 } else false
                             },
-                        placeholder = {
-                            Text(
-                                text = if (elder) "给家人留句话…" else "给长辈写句贴心话…",
-                                color = ChatInkMute,
-                                fontSize = if (elder) 17.sp else 15.sp
-                            )
-                        },
                         maxLines = 4,
-                        shape = RoundedCornerShape(22.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = ChatPaper,
-                            unfocusedContainerColor = ChatPaper,
-                            focusedBorderColor = ChatPersimmon600,
-                            unfocusedBorderColor = ChatLine,
-                            focusedTextColor = ChatInk,
-                            unfocusedTextColor = ChatInk
-                        ),
-                        textStyle = LocalTextStyle.current.copy(
-                            fontSize = if (elder) 18.sp else 15.5.sp,
-                            lineHeight = if (elder) 24.sp else 21.sp
+                        cursorBrush = SolidColor(palette.ink),
+                        textStyle = TextStyle(
+                            color = palette.ink,
+                            fontSize = if (elder) 16.sp else 14.5.sp,
+                            lineHeight = if (elder) 22.sp else 20.sp,
                         ),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { submitDraft() })
+                        keyboardActions = KeyboardActions(onSend = { submitDraft() }),
                     )
+                }
 
-                    Button(
-                        onClick = { submitDraft() },
-                        enabled = canSend,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ChatPersimmon600,
-                            contentColor = Color.White,
-                            disabledContainerColor = ChatPaperDeep,
-                            disabledContentColor = ChatInkMute
-                        ),
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
-                        modifier = Modifier.height(if (elder) 52.dp else 48.dp)
-                    ) {
-                        if (state.busy && state.pendingItems.any { it.sendStatus == SendStatus.SENDING }) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        } else {
-                            Text(
-                                text = "发送",
-                                fontSize = if (elder) 17.sp else 15.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                val sendingNow = state.busy && state.pendingItems.any { it.sendStatus == SendStatus.SENDING }
+                Box(
+                    modifier = Modifier
+                        .size(if (elder) 46.dp else 44.dp)
+                        .shadow(if (canSend) 6.dp else 0.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(if (canSend || sendingNow) palette.buttonBg else palette.buttonBg.copy(alpha = 0.28f))
+                        .clickable(enabled = canSend, role = Role.Button) { submitDraft() }
+                        .semantics { contentDescription = "发送" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (sendingNow) {
+                        CircularProgressIndicator(
+                            color = palette.buttonText,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = NianNianIcons.Send,
+                            contentDescription = null,
+                            tint = palette.buttonText,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -447,23 +470,23 @@ fun MessagePanel(
 
 @Composable
 private fun ChatTimeHeader(label: String) {
+    val palette = LocalSlatePalette.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 2.dp),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
-            shape = CircleShape,
-            color = ChatPaperDeep.copy(alpha = 0.85f)
-        ) {
-            Text(
-                text = label,
-                fontSize = 12.sp,
-                color = ChatInkMute,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-            )
-        }
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.inkMute,
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(palette.subSurface.copy(alpha = 0.85f))
+                .padding(horizontal = 10.dp, vertical = 3.dp)
+        )
     }
 }
 
@@ -477,188 +500,110 @@ private fun ChatMessageRow(
     onRetry: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
-    val avatarChar = displayName.trim().firstOrNull()?.toString() ?: if (item.outgoing) "我" else "家"
+    val palette = LocalSlatePalette.current
     val timeText = remember(item.time) { formatBubbleTime(item.time) }
-    val textSize = if (elder) 18.sp else 15.5.sp
-    val lineHeight = if (elder) 26.sp else 22.sp
+    val textSize = if (elder) 16.sp else 14.5.sp
+    val lineHeight = if (elder) 23.sp else 21.sp
 
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (item.outgoing) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.Top
+        horizontalAlignment = if (item.outgoing) Alignment.End else Alignment.Start
     ) {
-        if (!item.outgoing) {
-            ChatAvatar(label = avatarChar, isSelf = false)
-            Spacer(Modifier.width(10.dp))
-        }
-
-        Column(
-            modifier = Modifier.weight(1f, fill = false),
-            horizontalAlignment = if (item.outgoing) Alignment.End else Alignment.Start
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Sender name + short time
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(bottom = 4.dp, start = 2.dp, end = 2.dp)
-            ) {
-                if (!item.outgoing) {
-                    Text(
-                        text = displayName,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = ChatInkSoft
-                    )
+            if (item.outgoing && item.sendStatus == SendStatus.FAILED) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(ChatErrorBg)
+                        .clickable(enabled = !busy) { onRetry() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("!", color = ChatErrorText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
-                Text(
-                    text = timeText,
-                    fontSize = 11.5.sp,
-                    color = ChatInkMute
+            } else if (item.outgoing && item.sendStatus == SendStatus.SENDING) {
+                CircularProgressIndicator(
+                    color = palette.buttonBg,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(14.dp)
                 )
             }
 
-            // Bubble + Retry badge row
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (item.outgoing && item.sendStatus == SendStatus.FAILED) {
-                    Surface(
-                        shape = CircleShape,
-                        color = ChatErrorBg,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .clickable(enabled = !busy) { onRetry() }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "!",
-                                color = ChatErrorText,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
-                            )
-                        }
-                    }
-                } else if (item.outgoing && item.sendStatus == SendStatus.SENDING) {
-                    CircularProgressIndicator(
-                        color = ChatPersimmon600,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                val bubbleShape = if (item.outgoing) {
-                    RoundedCornerShape(topStart = 20.dp, topEnd = 6.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
-                } else {
-                    RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
-                }
-
-                Surface(
-                    shape = bubbleShape,
-                    color = if (item.outgoing) ChatPersimmon600 else ChatPaperCard,
-                    border = if (item.outgoing) null else BorderStroke(1.dp, ChatLine),
-                    shadowElevation = 1.dp,
-                    modifier = Modifier
-                        .widthIn(max = 268.dp)
-                        .clip(bubbleShape)
-                        .combinedClickable(
-                            onClick = {
-                                if (item.outgoing && item.sendStatus == SendStatus.FAILED && !busy) {
-                                    onRetry()
-                                }
-                            },
-                            onLongClick = {
-                                if (item.outgoing && !busy) {
-                                    onRequestDelete()
-                                }
+            val bubbleShape = RoundedCornerShape(22.dp)
+            Box(
+                modifier = Modifier
+                    .widthIn(max = 286.dp)
+                    .clip(bubbleShape)
+                    .background(if (item.outgoing) palette.buttonBg else palette.subSurface)
+                    .combinedClickable(
+                        onClick = {
+                            if (item.outgoing && item.sendStatus == SendStatus.FAILED && !busy) {
+                                onRetry()
                             }
-                        )
-                ) {
+                        },
+                        onLongClick = {
+                            if (item.outgoing && !busy) {
+                                onRequestDelete()
+                            }
+                        }
+                    )
+                    .padding(horizontal = 16.dp, vertical = 11.dp)
+            ) {
+                Text(
+                    text = item.text,
+                    color = if (item.outgoing) palette.buttonText else palette.ink,
+                    fontSize = textSize,
+                    lineHeight = lineHeight,
+                )
+            }
+        }
+
+        // Receipt & time row below bubble (matches ChatAndMessagesTab.tsx)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp)
+        ) {
+            if (!item.outgoing && displayName.isNotBlank()) {
+                Text(text = displayName, fontSize = 10.5.sp, color = palette.inkMute, fontWeight = FontWeight.Medium)
+                Text(text = "·", fontSize = 10.5.sp, color = palette.inkMute)
+            }
+            Text(text = timeText, fontSize = 10.5.sp, color = palette.inkMute)
+            when {
+                item.sendStatus == SendStatus.SENDING -> {
+                    Text(text = "发送中…", fontSize = 10.5.sp, color = palette.inkMute)
+                }
+                item.sendStatus == SendStatus.FAILED -> {
                     Text(
-                        text = item.text,
-                        color = if (item.outgoing) Color.White else ChatInk,
-                        fontSize = textSize,
-                        lineHeight = lineHeight,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        text = "发送失败，点此重试",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = ChatErrorText,
+                        modifier = Modifier.clickable(enabled = !busy) { onRetry() }
+                    )
+                    Text(
+                        text = "删除",
+                        fontSize = 11.sp,
+                        color = palette.inkMute,
+                        modifier = Modifier.clickable(enabled = !busy) { onRequestDelete() }
                     )
                 }
-            }
-
-            // Status & Action row below bubble
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp)
-            ) {
-                when {
-                    item.sendStatus == SendStatus.SENDING -> {
-                        Text(text = "发送中…", fontSize = 11.5.sp, color = ChatInkMute)
-                    }
-                    item.sendStatus == SendStatus.FAILED -> {
+                item.outgoing -> {
+                    val receipt = outgoingReceipt(item)
+                    Crossfade(receipt, label = "留言回执") { label ->
                         Text(
-                            text = "发送失败，点击重新发送",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = ChatErrorText,
-                            modifier = Modifier.clickable(enabled = !busy) { onRetry() }
+                            label,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (label.startsWith("✓✓")) palette.positive else palette.inkMute
                         )
-                        Text(
-                            text = "删除",
-                            fontSize = 12.sp,
-                            color = ChatInkMute,
-                            modifier = Modifier.clickable(enabled = !busy) { onRequestDelete() }
-                        )
-                    }
-                    else -> {
-                        val readLabel = if (item.isRead) "已读" else "未读"
-                        val readColor = when {
-                            item.isRead -> ChatSage700
-                            item.outgoing -> ChatInkMute
-                            else -> ChatPersimmon600
-                        }
-                        Text(
-                            text = readLabel,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (item.isRead) FontWeight.Medium else FontWeight.Normal,
-                            color = readColor
-                        )
-                        if (item.outgoing) {
-                            Text(
-                                text = "删除",
-                                fontSize = 11.5.sp,
-                                color = ChatInkMute,
-                                modifier = Modifier.clickable(enabled = !busy) { onRequestDelete() }
-                            )
-                        }
                     }
                 }
             }
         }
-
-        if (item.outgoing) {
-            Spacer(Modifier.width(10.dp))
-            ChatAvatar(label = avatarChar, isSelf = true)
-        }
-    }
-}
-
-@Composable
-private fun ChatAvatar(label: String, isSelf: Boolean) {
-    Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(if (isSelf) ChatPersimmon600 else ChatSage700),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            fontFamily = FontFamily.Serif,
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp,
-            color = Color.White
-        )
     }
 }
 
@@ -687,3 +632,4 @@ private fun formatChatHeaderTime(iso: String): String = runCatching {
 private fun formatBubbleTime(iso: String): String = runCatching {
     parseApiInstant(iso).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
 }.getOrDefault("")
+

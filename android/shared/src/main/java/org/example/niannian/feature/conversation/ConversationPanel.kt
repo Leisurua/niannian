@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -43,6 +44,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import org.example.niannian.ui.NianNianPrimaryButton
+import org.example.niannian.ui.PaperCard
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -237,9 +240,9 @@ fun ConversationPanel(model: ConversationModel, familyId: String, userId: String
                     Control("暂时不聊", !unavailable && !state.busy) { model.respondToInvitation("DECLINE") }
                     Control("今天少打扰我", !unavailable && !state.busy) { model.respondToInvitation("PAUSE_TODAY") }
                 }
-                if (state.llmMode == "mock") Text("当前为试聊，闲聊使用预设回复", color = MaterialTheme.colorScheme.primary)
+                if (state.llmMode == "mock") Text("闲聊时，小念只能简单回答。", color = MaterialTheme.colorScheme.primary)
                 if (state.connected && !state.voiceAllowed)
-                    Text("语音尚未授权：请在“家庭与授权设置 → 用于我与念念的交流”中允许语音处理。文字聊天仍可使用。", fontSize = 18.sp)
+                    Text("您可以打字聊天，也可以在「我的」的「隐私与授权」里打开语音。", fontSize = 18.sp)
                 if (state.connected) {
                     Control(if (state.voiceEnabled) "关闭朗读" else "开启朗读", !unavailable && state.voiceAllowed) { model.toggleSpeech() }
                     Control("再说一遍", !unavailable && !state.busy && !state.recording && !state.recognizing && state.reply.isNotEmpty()) { model.repeat() }
@@ -257,21 +260,23 @@ fun ConversationPanel(model: ConversationModel, familyId: String, userId: String
 internal fun ConversationUsageDialog(handsFree: Boolean, llmMode: String, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("使用与隐私说明") },
+        containerColor = PaperCard,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("使用说明", style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("我是 AI，不是真实家人。会话回顾需要本人明确授权；不会自动联系家人。", fontSize = 18.sp)
+                Text("小念是您的 AI 陪伴伙伴，不会冒充真实家人。只有您同意后才能回顾会话。小念不会自动联系家人。", fontSize = 18.sp)
                 Text("需要家人帮助时，点说话并说“我要向家人求助”。发送和处理结果以实际记录为准。", fontSize = 18.sp)
                 Text("可以问“今天几号”“今天会下雨吗”“今天有什么安排”，再说“第一项完成了”或“第一项稍后处理”。天气使用首页选择的城市。", fontSize = 18.sp)
                 Text(if (handsFree) "回答结束后可继续说话，也可以说“结束聊天”。"
                     else "点击说话后可说“再说一遍”“慢一点”“恢复语速”“停一下”或“结束聊天”。播放时可点“打断并说话”或停止。", fontSize = 18.sp)
                 Text("朗读音量可用手机音量键调整。", fontSize = 18.sp)
                 if (llmMode == "real") Text("想让家人核对一段往事，可以说“请把这段记忆交给家人确认：”再说一句自己的往事或偏好。", fontSize = 18.sp)
-                if (llmMode == "mock") Text("试聊使用预设回复。日期、天气和提醒仍可照常查询。", fontSize = 18.sp)
+                if (llmMode == "mock") Text("闲聊时，小念只能简单回答。日期、天气和提醒仍可照常查询。", fontSize = 18.sp)
                 Text("已内置中文模型时，声音在本机识别。系统识别和朗读服务可能联网。应用不保存录音；控制口令直接执行，其他文字用于查询或 AI 对话。请勿说出密码或验证码。", fontSize = 18.sp)
             }
         },
-        confirmButton = { TextButton(onClick = onClose) { Text("关闭", fontSize = 18.sp) } },
+        confirmButton = { NianNianPrimaryButton("我知道了", onClick = onClose) },
     )
 }
 

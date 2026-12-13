@@ -8,10 +8,12 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import org.example.niannian.data.ApiFailure
@@ -25,14 +27,14 @@ internal fun deletionProgress(value: JSONObject): String {
     val complete = deletionIsComplete(value)
     return buildString {
         appendLine(if (complete) "全部删除已核验完成" else "删除尚未全部完成")
-        appendLine("服务端本地数据：" + if (value.optString("local_status") == "ERASED") "已清理" else "处理中 / 待重试")
+        appendLine("账户数据：" + if (value.optString("local_status") == "ERASED") "已清理" else "处理中 / 待重试")
         appendLine("备份：" + if (backup.optString("status") == "CONFIRMED") "已核验" else "未核验，仍未完成")
         if (backup.optBoolean("overdue")) appendLine("备份核验已超期，仍需处理。")
         for (i in 0 until providers.length()) {
             val item = providers.getJSONObject(i)
             appendLine("供应商 " + item.optString("provider") + "：" + if (item.optString("status") == "CONFIRMED") "已核验" else "未核验，仍未完成")
         }
-        if (!value.isNull("last_error_code")) appendLine("服务端清理需重试：" + value.optString("last_error_code"))
+        if (!value.isNull("last_error_code")) appendLine("部分数据仍在清理，请稍后再查看。")
         appendLine(value.optString("retained")); append(value.optString("device_notice"))
     }
 }
@@ -183,6 +185,7 @@ internal fun AccountPanel(model: CompanionModel, clearPrivateCache: suspend () -
         Caption("独立凭证等同查询权限，请妥善保管。供应商与备份未核验时，删除仍未完成。")
     }
     if (confirmation > 0) AlertDialog(onDismissRequest = { if (!busy) confirmation = 0 },
+        containerColor = PaperCard, shape = RoundedCornerShape(28.dp),
         title = { Text(if (confirmation == 1) "删除账户的影响" else "再次确认删除本人账户") },
         text = {
             Column {
@@ -194,7 +197,9 @@ internal fun AccountPanel(model: CompanionModel, clearPrivateCache: suspend () -
                 }
             }
         },
-        confirmButton = { TextButton(enabled = !busy, onClick = {
+        confirmButton = { SoftButton(if (confirmation == 1) "保存凭证" else "确认删除", enabled = !busy,
+            color = if (confirmation == 1) MaterialTheme.colorScheme.primary else Danger,
+            ink = androidx.compose.ui.graphics.Color.White, onClick = {
             if (confirmation == 1) {
                 confirmation = 0
                 receipt = JSONObject().put("user_id", state.userId).put("server", repo.savedOrigin()).put("receipt_token",
@@ -208,10 +213,14 @@ internal fun AccountPanel(model: CompanionModel, clearPrivateCache: suspend () -
                     notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 } else submitDeletion(value)
             }
-        }) { Text(if (confirmation == 1) "保存凭证" else "确认删除") } },
-        dismissButton = { TextButton(onClick = { confirmation = 0; receipt = null }, enabled = !busy) { Text("取消") } })
-    lookup?.let { value -> AlertDialog(onDismissRequest = { lookup = null }, title = { Text("核对查询服务器") },
-        text = { Text("将独立凭证发送到：" + value.optString("server") + "。仅在确认这是原删除服务器时继续。") },
-        confirmButton = { TextButton(onClick = { lookup = null; activeReceipt = value; query(value) }) { Text("确认查询") } },
-        dismissButton = { TextButton(onClick = { lookup = null }) { Text("取消") } }) }
+        }) },
+        dismissButton = { SoftButton("取消", enabled = !busy) { confirmation = 0; receipt = null } })
+    lookup?.let { value ->
+        Confirm("核对查询地址",
+            "查询凭证将发送到 " + value.optString("server") + "。请确认这就是您提交删除申请时使用的地址。",
+            close = { lookup = null }, label = "确认查询") {
+            activeReceipt = value
+            query(value)
+        }
+    }
 }

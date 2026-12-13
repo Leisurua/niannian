@@ -219,7 +219,7 @@ class MemoryModel(private val gateway: MemoryGateway, private val taskScope: Cor
                 photoPreviews = current.value.photoPreviews - photoId,
                 loadingPhotoIds = current.value.loadingPhotoIds - photoId,
                 failedPhotoIds = current.value.failedPhotoIds - photoId,
-                message = "照片已隐藏，服务端将清理文件。"
+                message = "照片已隐藏，文件会随后清理。"
             )
             load(stamp, retainSelection = true)
         }

@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.example.niannian.feature.family.NianNianIcons
 import org.example.niannian.ui.*
 import java.io.ByteArrayOutputStream
 
@@ -78,8 +79,8 @@ internal fun MemoryPage(model: MemoryModel, family: String, user: String, subjec
             confirmation = ""
             deletePhoto = null
         }
-        if (offline) NianNianEmptyState("离线时不展示家庭记忆", "重新联网后可查看您的家庭记忆与私有照片。", orb = true)
-        else NianNianEmptyState("家庭记忆暂不可用", "请确认连接、家庭成员身份及长辈的分项授权。", orb = true)
+        if (offline) NianNianEmptyState("暂时看不到家庭记忆", "连上网络后，就能看家里的往事和私密照片。", orb = true)
+        else NianNianEmptyState("家庭记忆暂不可用", "请确认已连上网络、已加入家庭，并得到查看许可。", orb = true)
         return
     }
     val items = state.items.filter { it.subject == subject && (it.status == "CONFIRMED" || it.status == "PENDING") }
@@ -94,18 +95,18 @@ internal fun MemoryPage(model: MemoryModel, family: String, user: String, subjec
     }
     if (showCreateButton && allowWrites && subject.isNotBlank()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            SoftButton("＋ 录入", enabled = editable) { creating = true }
+            SoftButton("记一件事", enabled = editable, icon = NianNianIcons.Plus) { creating = true }
         }
     }
     if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (state.error.isNotBlank()) {
         Text(state.error, color = Danger)
-        TextButton(enabled = !state.busy, onClick = { model.refreshList() }) { Text("重新读取") }
+        TextButton(enabled = !state.busy, onClick = { model.refreshList() }) { Text("再试一次") }
     }
     if (state.pending && allowWrites) TextButton(enabled = !state.busy, onClick = { model.retry() }) { Text("重试上次操作") }
     if (state.message.isNotBlank()) Caption(state.message)
     if (items.isEmpty() && !state.busy && state.error.isBlank())
-        NianNianEmptyState("还没有可查看的记忆", "经本人授权并核对的家庭往事会显示在这里。", orb = true)
+        NianNianEmptyState("还没有可查看的记忆", "同意分享并核对过的家庭往事会出现在这里。", orb = true)
     items.sortedBy { it.status == "PENDING" }.forEach { item ->
         val pending = item.status == "PENDING"
         NianNianCard(onClick = {
@@ -143,9 +144,9 @@ internal fun MemoryPage(model: MemoryModel, family: String, user: String, subjec
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                if (pending) StatusTag("✦ 待核对", Persimmon50, Persimmon700)
-                else StatusTag("✓ 家人已确认")
-                Caption("详情 ›")
+                if (pending) StatusTag("等您核对", Persimmon50, Persimmon700, icon = NianNianIcons.HeartOutline)
+                else StatusTag("家人已确认", icon = NianNianIcons.Check)
+                Icon(NianNianIcons.ChevronRight, "查看详情", Modifier.size(20.dp), tint = InkMute)
             }
             Text(item.title, style = MaterialTheme.typography.titleLarge)
             Text(item.content, maxLines = 3)
@@ -164,7 +165,8 @@ internal fun MemoryPage(model: MemoryModel, family: String, user: String, subjec
     if (selected != null && !creating && editing == null) NianNianBottomSheet(selected.title, {
         deletePhoto = null; model.dismissDetail()
     }) {
-        if (selected.status == "CONFIRMED") StatusTag("✓ 已确认事实") else StatusTag("✦ 待核对", Persimmon50, Persimmon700)
+        if (selected.status == "CONFIRMED") StatusTag("家人已确认", icon = NianNianIcons.Check)
+        else StatusTag("等您核对", Persimmon50, Persimmon700, icon = NianNianIcons.HeartOutline)
         Text(selected.content)
         if (state.message.isNotBlank()) Caption(state.message)
         selected.attachments.forEachIndexed { index, id ->
@@ -200,7 +202,7 @@ internal fun MemoryPage(model: MemoryModel, family: String, user: String, subjec
     if (selected != null && confirmation.isNotBlank()) {
         val delete = confirmation == "delete"
         Confirm(if (delete) "删除这条记忆？" else "撤回这条记忆？",
-            if (delete) "记忆和关联照片将停止显示，文件由服务端后台清理。" else "撤回后，小念将停止引用这条记忆。",
+            if (delete) "这件往事和照片会从念念里隐藏，照片文件会随后清理。" else "撤回后，小念将停止引用这条记忆。",
             { confirmation = "" }, enabled = editable) {
             if (delete) model.delete(selected.id) else model.transition(selected.id, "revoke")
             model.dismissDetail()
@@ -217,12 +219,12 @@ internal fun MemoryEditor(model: MemoryModel, family: String, user: String, subj
     item: MemoryItem? = null, close: () -> Unit) {
     val state by model.state.collectAsState()
     val current = family.isNotBlank() && state.familyId == family && state.userId == user && subject.isNotBlank()
-    NianNianBottomSheet(if (item == null) "录入家庭记忆" else "编辑家庭记忆", close) {
+    NianNianBottomSheet(if (item == null) "记一件事" else "编辑家庭记忆", close) {
         var title by remember(item?.id) { mutableStateOf(item?.title.orEmpty()) }
         var content by remember(item?.id) { mutableStateOf(item?.content.orEmpty()) }
         Field(title, { title = it.take(240) }, "标题")
         Field(content, { content = it.take(4000) }, "记忆内容", single = false)
-        Caption("保存后需经人工核对，之后才能作为家庭事实使用。")
+        Caption("先保存，等家人核对后，小念才会在聊天时提起这件事。")
         if (current && state.error.isNotBlank()) Text(state.error, color = Danger)
         val save = {
             if (item == null) model.create(subject, title.trim(), content.trim())
@@ -250,7 +252,7 @@ private fun decodePreviewBitmap(bytes: ByteArray, maxDimension: Int = 1080): Ima
 }
 
 @Composable
-private fun MemoryPhotoTile(
+internal fun MemoryPhotoTile(
     bytes: ByteArray?,
     loading: Boolean,
     failed: Boolean,
@@ -258,7 +260,8 @@ private fun MemoryPhotoTile(
     height: Dp = 200.dp,
     contentScale: ContentScale = ContentScale.Crop,
     modifier: Modifier = Modifier.fillMaxWidth(),
-    onRetry: (() -> Unit)? = null
+    onRetry: (() -> Unit)? = null,
+    showLabel: Boolean = true,
 ) {
     var bitmap by remember(bytes) { mutableStateOf<ImageBitmap?>(null) }
     var decodeFailed by remember(bytes) { mutableStateOf(false) }
@@ -300,10 +303,11 @@ private fun MemoryPhotoTile(
                     color = Ink.copy(alpha = 0.7f),
                     strokeWidth = 2.5.dp
                 )
-                failed || decodeFailed -> StatusTag("照片暂不可预览 · 点击重试", Ink.copy(alpha = .75f), PaperCard)
+                failed || decodeFailed -> StatusTag(if (canRetry) "照片暂不可预览 · 点击重试" else "照片暂不可预览",
+                    Ink.copy(alpha = .75f), PaperCard)
             }
         }
-        Box(Modifier.align(Alignment.BottomStart).padding(10.dp)) {
+        if (showLabel) Box(Modifier.align(Alignment.BottomStart).padding(10.dp)) {
             StatusTag(label, Ink.copy(alpha = .75f), PaperCard)
         }
     }

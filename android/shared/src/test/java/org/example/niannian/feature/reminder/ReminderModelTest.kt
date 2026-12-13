@@ -74,7 +74,7 @@ class ReminderModelTest {
         assertEquals("DONE", model.state.value.cards.single { it.key == key }.status)
         assertFalse(model.state.value.cards.single { it.key == key }.pending)
         assertFalse(model.state.value.offline)
-        assertEquals("反馈已同步至服务端。", model.state.value.message)
+        assertEquals("已经同步这次提醒的记录。", model.state.value.message)
     }
     @Test fun familyOfflineNeverDisplaysCachedHealthContent() = runBlocking {
         val gateway = Gateway(); val model = ReminderModel(gateway, EphemeralReminderStore(), false, this, { now })

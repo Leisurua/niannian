@@ -6,7 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.Saver
 
 internal enum class ElderTab(val label: String) {
-    TODAY("今日"), CHAT("聊聊"), MEMORY("记忆"), MINE("我的")
+    TODAY("首页"), CHAT("对话"), MEMORY("日程"), MINE("我的")
 }
 
 internal class ElderNavigationState(initial: ElderTab = ElderTab.TODAY) {

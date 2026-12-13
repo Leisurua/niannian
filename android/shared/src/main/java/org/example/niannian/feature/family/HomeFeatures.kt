@@ -1,6 +1,5 @@
 package org.example.niannian.feature.family
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -8,8 +7,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -29,8 +26,8 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 internal enum class HomeFeature(val title: String) {
-    VOICES("家人声音"), REMINDERS("生活提醒"), NOTIFICATIONS("家人通知"),
-    MESSAGES("家人留言"), COMPOSE_MESSAGE("发送真人留言"), REPORTS("本周陪伴周报")
+    VOICES("家人音色库"), REMINDERS("生活提醒"), NOTIFICATIONS("关注事件"),
+    MESSAGES("家人留言"), COMPOSE_MESSAGE("家人留言"), REPORTS("本周陪伴周报")
 }
 
 internal class HomeModels(
@@ -130,7 +127,7 @@ internal fun homeSubjects(state: CompanionState, elder: Boolean): List<Pair<Stri
     if (homeFamily(state).isBlank()) emptyList() else if (elder) listOf(state.userId to state.userName)
     else state.members.filter { it.role == "ELDER" && it.status == "ACTIVE" }.map { it.userId to it.name }
 
-// The home and its feature sheets share the Activity's existing models. Stopping the
+// The home and its feature pages share the Activity's existing models. Stopping the
 // Activity hides private content; an account/family change cannot render old scopes.
 @Composable
 internal fun BindHomeModels(state: CompanionState, account: CompanionModel, models: HomeModels,
@@ -193,58 +190,40 @@ internal fun BindHomeModels(state: CompanionState, account: CompanionModel, mode
 }
 
 @Composable
-internal fun HomeFeatureSheet(feature: HomeFeature, state: CompanionState, models: HomeModels,
-    subjects: List<Pair<String, String>>, elder: Boolean, onClose: () -> Unit) {
+internal fun HomeFeaturePage(feature: HomeFeature, state: CompanionState, models: HomeModels,
+    subjects: List<Pair<String, String>>, elder: Boolean, behind: SlateHomeBehind? = null, onClose: () -> Unit) {
     val family = homeFamily(state)
     if (family.isBlank() || state.offline || state.error.isNotBlank()) return
     val unavailable = state.pendingWrite
     val authorization = state.permissions.toString() + state.selfPermissions.toString() + state.members.toString()
-    val title = if (elder && feature == HomeFeature.VOICES) "管理我的声音" else feature.title
-    if (feature == HomeFeature.MESSAGES || feature == HomeFeature.COMPOSE_MESSAGE) {
-        Dialog(
-            onDismissRequest = onClose,
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-        ) {
-            BackHandler(onBack = onClose)
-            Column(Modifier.fillMaxSize().background(Paper).safeDrawingPadding()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("家人留言", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onClose) { Text("返回") }
-                }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    models.messages?.let {
-                        MessagePanel(
-                            model = it,
-                            family = family,
-                            user = state.userId,
-                            elder = elder,
-                            unavailable = unavailable,
-                            manageLifecycle = false,
-                            selfName = state.userName,
-                            memberNames = state.members.associate { member -> member.userId to member.name }
-                        )
-                    } ?: NianNianEmptyState("留言暂不可用", "当前安装包未提供留言服务。")
-                }
-            }
-        }
-        return
+    val isChat = feature == HomeFeature.MESSAGES || feature == HomeFeature.COMPOSE_MESSAGE
+    val title = if (isChat) "家人留言" else feature.title
+    val subtitle = when (feature) {
+        HomeFeature.MESSAGES, HomeFeature.COMPOSE_MESSAGE -> "把惦记说给家人听"
+        HomeFeature.NOTIFICATIONS -> "看看近况，记下处理进展"
+        HomeFeature.REPORTS -> "看看每一周的陪伴记录"
+        HomeFeature.VOICES -> "选个喜欢的声音，让小念读给您听"
+        HomeFeature.REMINDERS -> ""
     }
-    NianNianBottomSheet(title, onClose) {
-        when (feature) {
-            HomeFeature.VOICES -> org.example.niannian.feature.voice.LocalVoiceProfiles.current?.let {
-                val members = if (elder) state.members.filter { member -> member.userId == state.userId } else state.members
-                org.example.niannian.feature.voice.FamilyVoicesPanel(it, family, state.userId, members)
-            }
-            HomeFeature.REPORTS -> WeeklyReportPanel(models.tools, family, subjects, elder, unavailable, authorization)
-            HomeFeature.REMINDERS -> ReminderManagementPage(models.reminders, family, state.userId, state.userId,
-                enabled = !unavailable && !state.busy)
-            HomeFeature.MESSAGES, HomeFeature.COMPOSE_MESSAGE -> Unit
-            HomeFeature.NOTIFICATIONS -> models.notifications?.let {
-                NotificationPanel(it, family, state.userId, subjects, unavailable, authorization, elder, manageLifecycle = false)
+    SlatePushPage(title, subtitle, onClose, behind, scrollBody = !isChat) {
+        if (isChat) {
+            models.messages?.let {
+                MessagePanel(it, family, state.userId, elder, unavailable, manageLifecycle = false,
+                    selfName = state.userName, memberNames = state.members.associate { member -> member.userId to member.name })
+            } ?: NianNianEmptyState("留言暂不可用", "稍后可以再来看看。")
+        } else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (feature) {
+                HomeFeature.VOICES -> org.example.niannian.feature.voice.LocalVoiceProfiles.current?.let {
+                    val members = if (elder) state.members.filter { member -> member.userId == state.userId } else state.members
+                    org.example.niannian.feature.voice.VoiceLibrary(it, family, state.userId, members, elder, models.conversation)
+                } ?: NianNianEmptyState("音色暂不可用", "稍后可以再来看看。")
+                HomeFeature.REPORTS -> WeeklyReportPanel(models.tools, family, subjects, elder, unavailable, authorization)
+                HomeFeature.REMINDERS -> ReminderManagementPage(models.reminders, family, state.userId, state.userId,
+                    enabled = !unavailable && !state.busy)
+                HomeFeature.NOTIFICATIONS -> models.notifications?.let {
+                    NotificationPanel(it, family, state.userId, subjects, unavailable, authorization, elder, manageLifecycle = false)
+                }
+                HomeFeature.MESSAGES, HomeFeature.COMPOSE_MESSAGE -> Unit
             }
         }
     }

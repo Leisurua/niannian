@@ -263,9 +263,9 @@ class NotificationModel(private val gateway: NotificationGateway, private val sc
 
 private fun attentionCopy(summary: String): String = when {
     summary.startsWith("Mock 演示 · ") ->
-        "试聊期间的关注提示，请在应用内查看详情。"
+        "这条关注提示仅在念念里显示。请打开详情查看。"
     summary.startsWith("Mock · ") ->
-        "试聊提示 · " + summary.removePrefix("Mock · ")
+        "仅在念念里显示 · " + summary.removePrefix("Mock · ")
     else -> summary
 }
 

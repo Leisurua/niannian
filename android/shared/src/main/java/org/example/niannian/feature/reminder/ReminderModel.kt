@@ -134,7 +134,7 @@ class ReminderModel(private val gateway: ReminderGateway, store: ReminderStore, 
         catch (failure: Exception) {
             if (failure is ApiFailure && failure.status in setOf(401, 403, 404)) throw failure
             if (stamp == generation) {
-                current.value = current.value.copy(offline = true, error = "当前无法更新提醒；仅可使用有效期内的本人缓存。")
+                current.value = current.value.copy(offline = true, error = "暂时无法更新提醒。您仍可查看这台设备上尚未过期的提醒。")
                 if (elder) show(stamp) else current.value = current.value.copy(rules = emptyList(), cards = emptyList())
             }
         }
@@ -142,18 +142,18 @@ class ReminderModel(private val gateway: ReminderGateway, store: ReminderStore, 
     fun refresh() = action { sync(it) }
     fun retry(key: String) = action { stamp -> ledger.manualRetry(key); sync(stamp) }
     fun tick() = action { if (elder) show(it) }
-    fun feedback(key: String, status: String, skipReason: String? = null) = action { stamp ->
+    fun feedback(key: String, status: String, skipReason: String? = null, laterAt: java.time.Instant? = null) = action { stamp ->
         val card = current.value.cards.single { it.key == key }
         val note = skipReason?.trim()
         require(elder && card.due && (!card.medication || status != "SKIPPED" || !note.isNullOrBlank()))
         require(note == null || status == "SKIPPED" && note.length in 1..500)
-        ledger.feedback(key, status, if (status == "LATER") clock().plusSeconds(600) else null, note)
+        ledger.feedback(key, status, if (status == "LATER") laterAt ?: clock().plusSeconds(600) else null, note)
         onCacheChanged()
         show(stamp)
-        current.value = current.value.copy(message = "反馈已安全保存在本机，等待服务端确认。")
+        current.value = current.value.copy(message = "已在这台设备上记下，等连上网络后同步。")
         sync(stamp)
         if (stamp == generation && !current.value.offline && current.value.cards.any { it.key == key && !it.pending })
-            current.value = current.value.copy(message = "反馈已同步至服务端。")
+            current.value = current.value.copy(message = "已经同步这次提醒的记录。")
     }
     fun save(owner: String, title: String, content: String, date: String, time: String, zone: String,
         type: String, daily: Boolean, confirmed: Boolean, editing: JSONObject? = null,

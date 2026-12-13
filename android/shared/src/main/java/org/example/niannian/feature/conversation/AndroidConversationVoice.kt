@@ -89,7 +89,10 @@ class AndroidConversationVoice(context: Context, private val offlineOnly: Boolea
         try { recognizer?.stopListening() } catch (_: Exception) { stop() }
     }
 
-    override fun speak(text: String, slow: Boolean, started: () -> Unit, finished: () -> Unit, failed: (String) -> Unit) {
+    override fun speak(text: String, slow: Boolean, started: () -> Unit, finished: () -> Unit, failed: (String) -> Unit) =
+        speakAtRate(text, if (slow) .75f else 1f, started, finished, failed)
+
+    override fun speakAtRate(text: String, rate: Float, started: () -> Unit, finished: () -> Unit, failed: (String) -> Unit) {
         stop()
         if (closed) return
         val stamp = epoch
@@ -108,7 +111,7 @@ class AndroidConversationVoice(context: Context, private val offlineOnly: Boolea
                         fail()
                     } else {
                         engine.setAudioAttributes(attributes)
-                        engine.setSpeechRate(if (slow) 0.75f else 1.0f)
+                        engine.setSpeechRate(rate)
                         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             private fun deliver(id: String?, action: () -> Unit) {
                                 main.post { if (!closed && stamp == epoch && id == activeSpeech) action() }

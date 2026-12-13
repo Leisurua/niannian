@@ -61,16 +61,16 @@ class CompanionModel(private val repository: FamilyRepository, val elder: Boolea
                 }
                 else current.value = current.value.copy(error = error.message.orEmpty())
             } catch (error: IllegalArgumentException) { current.value = current.value.copy(error = error.message ?: "请检查输入内容。") }
-            catch (_: Exception) { current.value = current.value.copy(error = "连接或安全存储不可用，请检查网络和服务配置后重试。", offline = true) }
+            catch (_: Exception) { current.value = current.value.copy(error = "暂时无法安全连接，请检查网络后再试。", offline = true) }
             finally { current.value = current.value.copy(busy = false, pendingWrite = runCatching { repository.hasPending() }.getOrDefault(false)) }
         }
     }
 
-    fun loginAccount(username: String, password: String, displayName: String?) = action {
+    fun loginAccount(username: String, password: String, displayName: String?, invitation: String? = null) = action {
         repository.loginAccount(elder, deviceId, username, password, displayName)
         val message = if (displayName == null) "已登录。" else "账号已创建并登录。"
         current.value = CompanionState(busy = true, loggedIn = true, message = message)
-        home()
+        if (invitation == null) home() else loadInvitation(invitation)
     }
 
     fun loginDemo() = action {
@@ -156,7 +156,9 @@ class CompanionModel(private val repository: FamilyRepository, val elder: Boolea
         current.value = current.value.copy(invite = result.getString("token"), message = "配对码十分钟内有效，可使用一次。请只发给受邀家人。")
     }
 
-    fun inspectInvitation(code: String) = action {
+    fun inspectInvitation(code: String) = action { loadInvitation(code) }
+
+    private suspend fun loadInvitation(code: String) {
         val token = ConnectionPolicy.invitation(code)
         val member = repository.call("/v1/family-invitations/$token/accept", "POST", JSONObject())
         repository.saveInvitation(token, member.getString("family_id"), member.optString("inviter_display_name"))
@@ -240,7 +242,7 @@ class CompanionModel(private val repository: FamilyRepository, val elder: Boolea
         finally {
             repository.clear()
             current.value = CompanionState(busy = true,
-                message = if (reachedServer) "已退出登录。" else "本机登录已清除；服务端及其他设备退出状态尚未确认。")
+                message = if (reachedServer) "已退出登录。" else "这台设备已退出，其他设备是否退出还未确认。")
         }
     }
 }

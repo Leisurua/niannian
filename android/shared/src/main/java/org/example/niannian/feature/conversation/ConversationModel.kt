@@ -128,7 +128,7 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
     fun bind(family: String, user: String) {
         if (current.value.family == family && current.value.user == user) return
         clear()
-        current.value = ConversationState(family = family, user = user)
+        current.value = ConversationState(family = family, user = user, slowSpeech = rate.value < 1f)
     }
 
     fun selectVoice(id: String?, name: String) {
@@ -303,7 +303,7 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
                         (0 until values.length()).map { index ->
                             val label = values.getString(index)
                             require(label.length <= 60)
-                            if (label == "Mock") "预设回复" else label
+                            if (label == "Mock") "小念的简单回答" else label
                         }
                     } ?: emptyList()
                     deadline?.cancel()
@@ -426,8 +426,8 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
             || text.isBlank() || text.length > 2000) return false
         when (voiceCommand(text)) {
             VoiceCommand.REPEAT -> { repeat(); return true }
-            VoiceCommand.SLOWER -> { setSpeechRate(true, replay = true); return true }
-            VoiceCommand.NORMAL_SPEED -> { setSpeechRate(false, replay = true); return true }
+            VoiceCommand.SLOWER -> { setSpeechRate(.8f, replay = true); return true }
+            VoiceCommand.NORMAL_SPEED -> { setSpeechRate(1f, replay = true); return true }
             VoiceCommand.STOP -> { interrupt(); return true }
             VoiceCommand.END -> { end(); return true }
             null -> Unit
@@ -435,7 +435,7 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
         stopVoice()
         val payload = JSONObject().put("text", text)
         if (!current.value.legacyProtocol) {
-            payload.put("timezone", ZoneId.systemDefault().id).put("speech_rate", if (current.value.slowSpeech) 0.8 else 1.0)
+            payload.put("timezone", ZoneId.systemDefault().id).put("speech_rate", rate.value.toDouble())
             weatherCityId?.let { payload.put("weather_city_id", it) }
         }
         if (invitationId != null) payload.put("proactive_invitation_id", invitationId).put("proactive_response", invitationResponse)
@@ -481,7 +481,7 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
                 return
             }
             val playback = JSONObject()
-            if (!current.value.legacyProtocol) playback.put("speech_rate", if (current.value.slowSpeech) 0.8 else 1.0)
+            if (!current.value.legacyProtocol) playback.put("speech_rate", rate.value.toDouble())
             if (send("repeat", playback)) {
                 replyFloor = clientSequence; interrupted = false
                 current.value = current.value.copy(busy = true, state = "THINKING", message = "正在准备重播…")
@@ -496,7 +496,7 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
     }
     fun voiceEntry(announceIdentity: Boolean = false, handsFree: Boolean = false) {
         if (!current.value.connected) return
-        if (!current.value.voiceAllowed) return voicePermissionDenied("请先在“家庭与授权设置 → 用于我与念念的交流”中允许语音处理，或继续打字。")
+        if (!current.value.voiceAllowed) return voicePermissionDenied("您可以继续打字，或在「我的」的「隐私与授权」里打开语音。")
         val device = voice ?: return voicePermissionDenied("设备语音服务未就绪，您可以继续打字。")
         interrupt()
         if (!current.value.connected) return
@@ -624,7 +624,7 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
             delay(10000)
             complete("朗读启动超时，请查看文字或稍后重试。")
         }
-        device.speak(text, current.value.slowSpeech,
+        device.speakAtRate(text, rate.value,
             started = { if (stamp == voiceGeneration) {
                 playbackStarted(stamp, text)
                 voiceDeadline = tasks.launch {
@@ -642,14 +642,24 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
         current.value = current.value.copy(voiceEnabled = !current.value.voiceEnabled, state = if (current.value.busy) "THINKING" else "IDLE")
     }
 
-    fun toggleSpeechRate() {
-        setSpeechRate(!current.value.slowSpeech, current.value.speaking || current.value.speechPending)
+    private val rate = MutableStateFlow(1f)
+    val readingRate = rate.asStateFlow()
+
+    fun changeReadingRate(value: Float) {
+        if (value !in listOf(.8f, 1f, 1.05f)) return
+        setSpeechRate(value, current.value.speaking || current.value.speechPending)
     }
 
-    private fun setSpeechRate(slow: Boolean, replay: Boolean) {
+    fun toggleSpeechRate() {
+        changeReadingRate(if (rate.value < 1f) 1f else .8f)
+    }
+
+    private fun setSpeechRate(value: Float, replay: Boolean) {
+        rate.value = value
+        val slow = value < 1f
         current.value = current.value.copy(slowSpeech = slow,
             state = if (current.value.busy) "THINKING" else current.value.state,
-            message = if (slow) "已设为慢速朗读。" else "已恢复正常语速。")
+            message = when (value) { .8f -> "小念会说慢一点。"; 1.05f -> "小念会说轻快一点。"; else -> "小念会用自然语速。" })
         if (replay && current.value.reply.isNotEmpty()) repeat()
     }
 

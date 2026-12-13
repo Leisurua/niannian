@@ -51,10 +51,12 @@ class MainActivity : ComponentActivity() {
             super.onCreate(savedInstanceState)
             acceptNotification(intent)
             enableEdgeToEdge(
-                statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+                statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
                 navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
             )
-            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+            if (!BuildConfig.DEBUG) {
+                window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+            }
             TelemetryLogger().info("APP_STARTED", mapOf("provider" to BuildConfig.PROVIDER_MODE))
             val preferences = getSharedPreferences("device-config", MODE_PRIVATE)
             val deviceId = preferences.getString("device-id", null) ?: UUID.randomUUID().toString().also {

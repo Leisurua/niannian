@@ -25,6 +25,8 @@ interface ConversationVoice {
     fun listen(ready: () -> Unit, partial: (String) -> Unit, final: (String) -> Unit, failed: (String) -> Unit, captured: () -> Unit)
     fun finishListening()
     fun speak(text: String, slow: Boolean, started: () -> Unit, finished: () -> Unit, failed: (String) -> Unit)
+    fun speakAtRate(text: String, rate: Float, started: () -> Unit, finished: () -> Unit, failed: (String) -> Unit) =
+        speak(text, rate < 1f, started, finished, failed)
     fun startPcm(started: () -> Unit, finished: () -> Unit, failed: (String) -> Unit) { failed("此设备不支持云端声音播放。") }
     fun pcmChunk(bytes: ByteArray) {}
     fun endPcm() {}

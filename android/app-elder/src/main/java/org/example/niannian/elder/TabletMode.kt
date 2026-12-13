@@ -13,10 +13,12 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -27,6 +29,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.example.niannian.ui.InkSoft
+import org.example.niannian.ui.NianNianPrimaryButton
+import org.example.niannian.ui.Paper
+import org.example.niannian.ui.PaperCard
 
 class TabletAdminReceiver : DeviceAdminReceiver()
 
@@ -83,16 +89,16 @@ internal class TabletMode(private val activity: Activity) {
 
     fun resume() {
         status.value = when {
-            !policy.owner -> "普通应用模式。启用单应用锁定需要管理员先配置设备所有者。"
-            !policy.configured -> "普通应用模式。设备所有者已配置，可以启用平板模式。"
-            keyguard.isKeyguardLocked -> "解锁平板后进入单应用模式。"
+            !policy.owner -> "这台平板现在可以正常使用其他应用。若想只打开念念，请先请管理平板的人帮您设置。"
+            !policy.configured -> "现在可以开启专用模式，让这台平板只打开念念。"
+            keyguard.isKeyguardLocked -> "解锁后，平板会自动打开念念。"
             else -> runCatching {
                 if (!locked) activity.startLockTask()
-                if (locked) "单应用模式已启用。重启并解锁后由系统进入念念。"
-                else "系统尚未进入单应用锁定，请由管理员检查平板策略。"
+                if (locked) "专用模式已开启。重启并解锁后，平板会自动打开念念。"
+                else "专用模式暂未开启，请让管理这台平板的人检查一下。"
             }.getOrElse {
-                if (policy.release()) "无法启动单应用锁定，已恢复普通应用模式。"
-                else "无法启动单应用锁定，请管理员通过维护命令恢复。"
+                if (policy.release()) "没能开启专用模式，平板已恢复正常使用。"
+                else "没能开启专用模式，请让管理这台平板的人帮您恢复。"
             }
         }
     }
@@ -103,8 +109,8 @@ internal class TabletMode(private val activity: Activity) {
             policy.configure()
             resume()
         } catch (_: Exception) {
-            status.value = if (policy.release()) "平板模式配置失败，已恢复普通应用模式。"
-                else "平板模式配置失败，请管理员通过维护命令恢复。"
+            status.value = if (policy.release()) "没能开启专用模式，平板已恢复正常使用。"
+                else "没能开启专用模式，请让管理这台平板的人帮您恢复。"
         }
     }
 
@@ -120,10 +126,12 @@ internal class TabletMode(private val activity: Activity) {
             }
         }
         if (confirming) {
-            AlertDialog(onDismissRequest = { confirming = false }, title = { Text("启用单应用锁定？") },
-                text = { Text("启用后，此平板开机解锁会进入念念，普通使用时无法返回系统桌面。恢复由管理员在维护终端完成。") },
-                confirmButton = { Button(onClick = { confirming = false; activate() }) { Text("启用") } },
-                dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } })
+            AlertDialog(onDismissRequest = { confirming = false }, containerColor = PaperCard,
+                shape = RoundedCornerShape(28.dp), title = { Text("启用专用平板模式？") },
+                text = { Text("开启后，解锁平板就会进入念念。使用期间无法返回桌面，需要请管理这台平板的人帮您退出。") },
+                confirmButton = { NianNianPrimaryButton("启用", Modifier) { confirming = false; activate() } },
+                dismissButton = { FilledTonalButton(onClick = { confirming = false },
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = Paper, contentColor = InkSoft)) { Text("取消") } })
         }
     }
 }

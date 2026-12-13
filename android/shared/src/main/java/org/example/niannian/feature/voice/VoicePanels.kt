@@ -5,6 +5,14 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.core.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import org.example.niannian.feature.conversation.AndroidConversationVoice
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -17,7 +25,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
 import org.example.niannian.feature.family.Member
+import org.example.niannian.feature.family.NianNianIcons
 import org.example.niannian.feature.conversation.ConversationModel
+import org.example.niannian.ui.*
 
 private val statuses = mapOf("UPLOADING" to "等待录音上传", "PENDING" to "等待本人授权", "QUEUED" to "等待制作",
     "GENERATING" to "正在制作", "READY" to "等待本人试听确认", "ACTIVE" to "已启用", "FAILED" to "制作失败",
@@ -54,7 +64,7 @@ fun FamilyVoicesPanel(model: VoiceProfilesModel, family: String, user: String, m
         finishing = scope.launch {
             try {
                 bytes = withContext(Dispatchers.IO) { recorder.finish() }
-                message = "录音已暂存本机内存，请试听后上传。"
+                message = "这段录音还在这台设备上，请先试听。"
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { message = "请至少录制10秒清晰语音。" }
             finally { finishing = null }
@@ -62,7 +72,7 @@ fun FamilyVoicesPanel(model: VoiceProfilesModel, family: String, user: String, m
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && lifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) startRecording()
-        else message = "未允许麦克风，不能录入声音。"
+        else message = "请先允许使用麦克风，再开始录音。"
     }
     fun preview(load: suspend () -> ByteArray) {
         audioTask?.cancel(); player.stop()
@@ -93,27 +103,30 @@ fun FamilyVoicesPanel(model: VoiceProfilesModel, family: String, user: String, m
         }
     }
     confirmation?.let { (row, action) ->
-        AlertDialog(onDismissRequest = { confirmation = null }, title = { Text(when(action) {
+        Confirm(when (action) {
             "approve" -> "本人授权声音制作"; "activate" -> "确认试听效果并发布"; else -> "撤回并删除声音"
-        }) }, text = { Text(when(action) {
-            "approve" -> "请确认录音确实是您本人，并已试听。允许将这段录音发送至阿里云百炼制作音色，供本家庭当前及以后加入的老人使用。念念仍是AI，不代表您本人。成功后删除念念侧原录音；供应商可能留存调用数据，可随时撤回。"
+        }, when (action) {
+            "approve" -> "请确认录音确实是您本人，并已试听。允许将这段录音发送至阿里云百炼制作音色，供本家庭当前及以后加入的老人使用。小念会继续以 AI 陪伴伙伴的身份与长辈交流，不会冒充您。成功后删除念念侧原录音；供应商可能留存调用数据，可随时撤回。"
             "activate" -> "请确认已经试听，声音清楚且能体现您的音色。" +
                 (state.maxActiveProfiles?.let { "发布后供本家庭老人选择，每个家庭可启用 ${it} 个音色。" }
                     ?: "发布后替换您的旧音色，供本家庭老人选择。")
             else -> "立即停止使用该声音，并清理录音、试听与供应商音色。供应商副本的删除进度以服务记录为准。"
-        }) }, confirmButton = { Button(onClick = { model.command(row, action); confirmation = null }) {
-            Text(if (action == "delete") "确认删除" else "本人确认")
-        } },
-            dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } })
+        }, close = { confirmation = null }, label = if (action == "delete") "确认撤回并删除" else "本人确认") {
+            model.command(row, action)
+        }
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("家人声音", fontSize = 24.sp)
-        if (state.available == false) Text("当前连接的服务未开启云端音色制作。")
+        Text("录制和管理音色", style = MaterialTheme.typography.titleLarge)
+        if (state.available == false) Text("现在还不能制作家人的声音。")
         Text("允许协助家人录音，声音本人必须登录授权并试听确认。只录本人单独说话，不含背景音乐；请勿朗读隐私信息。")
         Text("朗读参考：你好，我是你的家人。今天过得怎么样？记得按时吃饭，也要喝些温水。有空的时候，我们一起聊聊最近的生活。")
         members.filter { it.status == "ACTIVE" }.forEach { member ->
             TextButton(enabled = !recording && !state.busy, onClick = { owner = member.userId; name = member.name }) {
-                Text((if (owner == member.userId) "✓ " else "") + member.name + if (member.userId == user) "（本人）" else "（协助录入）")
+                if (owner == member.userId) {
+                    Icon(NianNianIcons.Check, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(member.name + if (member.userId == user) "（本人）" else "（帮忙录音）")
             }
         }
         OutlinedTextField(name, { name = it.take(50) }, label = { Text("音色显示名称") }, enabled = !state.busy && !recording)
@@ -134,10 +147,11 @@ fun FamilyVoicesPanel(model: VoiceProfilesModel, family: String, user: String, m
         }
         Button(enabled = !state.busy, onClick = { model.refresh(false) }) { Text(if (state.busy) "正在处理…" else "刷新制作状态") }
         if (message.isNotBlank()) Text(message)
-        if (state.message.isNotBlank()) Text(state.message)
+        if (state.message.isNotBlank()) Text("声音操作暂未完成，请稍后再试。")
         state.voices.forEach { row ->
-            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(row.name + " · " + (statuses[row.status] ?: row.status))
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = LocalSlatePalette.current.subSurface)) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(row.name + " · " + (statuses[row.status] ?: "等待查看"))
                 voiceErrors[row.errorCode]?.let { Text(it) }
                 if (row.status == "PENDING" && row.sampleAvailable) Button(enabled = !recording, onClick = { preview { model.audio(row, true) } }) { Text("试听原录音") }
                 if (row.previewAvailable) Button(enabled = !recording, onClick = { preview { model.audio(row, false) } }) { Text("试听合成声音") }
@@ -172,63 +186,199 @@ internal fun SyncConversationVoice(model: VoiceProfilesModel, conversation: Conv
 
 @Composable
 fun VoicePicker(model: VoiceProfilesModel, conversation: ConversationModel, family: String, user: String) {
-    val lifecycle = LocalLifecycleOwner.current
+    VoiceLibrary(model, family, user, emptyList(), true, conversation)
+}
+
+@Composable
+internal fun VoiceLibrary(model: VoiceProfilesModel, family: String, user: String, members: List<Member>,
+    elder: Boolean, conversation: ConversationModel?) {
+    val palette = LocalSlatePalette.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val state by model.state.collectAsState()
-    val chat by conversation.state.collectAsState()
-    var approval by remember { mutableStateOf<FamilyVoice?>(null) }
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val player = remember { PcmPlayer() }
+    var device by remember { mutableStateOf<AndroidConversationVoice?>(null) }
     var previewJob by remember { mutableStateOf<Job?>(null) }
+    var playing by remember { mutableStateOf<String?>(null) }
+    var approval by remember { mutableStateOf<FamilyVoice?>(null) }
     var message by remember { mutableStateOf("") }
-    var expanded by remember { mutableStateOf(false) }
-    DisposableEffect(lifecycle, family, user) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) {
-            previewJob?.cancel(); player.stop(); approval = null
-        } }
-        lifecycle.lifecycle.addObserver(observer)
-        onDispose { lifecycle.lifecycle.removeObserver(observer); previewJob?.cancel(); player.stop() }
+    val chatRate = conversation?.readingRate?.collectAsState()?.value
+    var localRate by remember { mutableFloatStateOf(1f) }
+    val rate = chatRate ?: localRate
+    var managing by remember { mutableStateOf(false) }
+    val matching = state.family == family && state.user == user
+
+    var sample by remember(family, user) { mutableStateOf<ByteArray?>(null) }
+    var offset by remember { mutableFloatStateOf(0f) }
+    fun stop() {
+        sample = null
+        offset = 0f
+        previewJob?.cancel()
+        player.stop()
+        device?.close()
+        device = null
+        playing = null
     }
-    approval?.let { row -> AlertDialog(onDismissRequest = { approval = null }, title = { Text("允许云端朗读") },
-        text = { Text("念念将把需要朗读的回复文本发送给阿里云百炼，使用${row.name}授权的音色合成。供应商可能留存调用数据，您可以随时关闭。念念仍是AI，不是真实家人。") },
-        confirmButton = { Button(onClick = { model.select(row.id, true) { conversation.selectVoice(row.id, row.name) }; approval = null }) { Text("允许并使用") } },
-        dismissButton = { TextButton(onClick = { approval = null }) { Text("使用普通声音") } }) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("当前声音：${chat.voiceName} · AI合成", fontSize = 20.sp)
-        OutlinedButton(onClick = { expanded = !expanded; if (expanded) model.refresh(true) },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(if (expanded) "收起声音选择" else "选择／试听家人声音", fontSize = 18.sp)
+
+    fun preview(row: FamilyVoice?) {
+        val id = row?.id.orEmpty()
+        val wasPlaying = playing == id
+        stop()
+        if (wasPlaying) return
+        conversation?.takeIf { it.state.value.connected }?.interrupt()
+        message = ""
+        playing = id
+        val failed: (String) -> Unit = { playing = null; message = "现在听不到声音，请稍后再试。" }
+        if (row == null) {
+            val voice = AndroidConversationVoice(context)
+            device = voice
+            voice.speakAtRate("您好，我是小念。今天也很高兴陪您说说话。", rate, {},
+                { playing = null }, failed)
+        } else previewJob = scope.launch {
+            try {
+                val pcm = VoiceRecorder.pcm(model.audio(row, false))
+                sample = pcm
+                player.playPreview(pcm, { playing = null; sample = null }, failed, rate)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { failed("") }
         }
-        if (expanded) {
-            if (state.available == false) Text("当前连接的服务未开启家人声音朗读，可使用念念普通声音。")
-            Button(enabled = !state.busy, onClick = { previewJob?.cancel(); player.stop(); model.select(null, state.cloudAllowed) { conversation.selectVoice(null, "念念普通声音") } }) { Text("念念普通声音") }
-            state.voices.filter { it.status == "ACTIVE" }.forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = !state.busy && state.available == true, onClick = {
-                        previewJob?.cancel(); player.stop()
-                        if (state.cloudAllowed) model.select(row.id, true) { conversation.selectVoice(row.id, row.name) } else approval = row
-                    }) { Text(row.name) }
-                    TextButton(enabled = row.previewAvailable, onClick = {
-                        previewJob?.cancel(); player.stop()
-                        if (chat.connected) conversation.interrupt()
-                        previewJob = scope.launch {
-                            try {
-                                val pcm = VoiceRecorder.pcm(model.audio(row, false))
-                                player.playPreview(pcm, {}, { message = it })
-                            } catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { player.stop(); message = "试听不可用，请刷新声音列表。" }
+    }
+
+    LaunchedEffect(family, user, elder, managing) {
+        if (!managing) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            model.bind(family, user, elder)
+            while (isActive) {
+                delay(10_000)
+                model.refresh(elder)
+            }
+        }
+    }
+    DisposableEffect(lifecycle, family, user) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) { stop(); approval = null }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); stop() }
+    }
+    approval?.let { row ->
+        Confirm("允许使用这个音色？",
+            "小念会把要朗读的文字发给阿里云百炼，用家人同意的音色读出来。服务方可能保留调用记录，您可以随时关闭。",
+            close = { approval = null }, label = "允许并使用") {
+            model.select(row.id, true) { conversation?.selectVoice(row.id, row.name) }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        NianNianCard(color = palette.positiveBg, cornerRadius = 20.dp) {
+            Text("您听到的是 AI 朗读，小念会一直用自己的身份陪您。", color = palette.ink)
+        }
+        if (!managing && matching) {
+            val published = state.voices.filter { it.status == "ACTIVE" }
+            (listOf<FamilyVoice?>(null) + published).forEach { row ->
+                val active = elder && state.selected == row?.id && (row == null || state.cloudAllowed)
+                val previewing = playing == row?.id.orEmpty()
+                NianNianCard(color = palette.subSurface, cornerRadius = 22.dp, spacing = 8.dp) {
+                    SettingsRow(row?.name ?: "经典小念", when {
+                        active -> "正在使用"
+                        row == null -> "小念的默认声音"
+                        else -> "家人本人已同意使用"
+                    }, icon = NianNianIcons.Volume) {
+                        TextButton(enabled = row == null || row.previewAvailable, onClick = { preview(row) }) {
+                            Text(if (previewing) "停止" else "试听", color = palette.ink)
                         }
-                    }) { Text("试听") }
+                    }
+                    if (previewing && row == null) VoicePreviewWave()
+                    if (previewing && row != null) sample?.let { pcm ->
+                        ScrubWavePlayer(pcm, rate, offset) { fraction ->
+                            player.stop()
+                            offset = fraction
+                            val start = (fraction * (pcm.size / 2 - 1)).toInt() * 2
+                            player.playPreview(pcm.copyOfRange(start, pcm.size),
+                                { playing = null; sample = null }, { stop(); message = "请重新试听。" }, rate)
+                        }
+                    }
+                    if (elder && !active) SoftButton("选这个声音", enabled = !state.busy && (row == null || state.available == true),
+                        color = palette.buttonBg, ink = palette.buttonText) {
+                        stop()
+                        if (row == null || state.cloudAllowed) model.select(row?.id, state.cloudAllowed) {
+                            conversation?.selectVoice(row?.id, row?.name ?: "念念普通声音")
+                        } else approval = row
+                    }
                 }
             }
-            TextButton(onClick = { previewJob?.cancel(); player.stop() }) { Text("停止试听") }
-            if (state.cloudAllowed) TextButton(enabled = !state.busy, onClick = {
-                previewJob?.cancel(); player.stop(); model.select(null, false) { conversation.selectVoice(null, "念念普通声音") }
-            }) { Text("撤回云端朗读授权") }
-            if (state.message.isNotBlank()) Text(state.message)
-            if (message.isNotBlank()) Text(message)
-            if (state.available == true && !state.busy && state.message.isBlank() && state.voices.isEmpty()) {
-                Text("暂无已获本人授权并发布的家人音色。")
+            if (published.isEmpty() && !state.busy) Caption("家人同意并发布的音色会出现在这里。")
+            if (state.message.isNotBlank()) Caption("声音没有更新成功，可以稍后再试。")
+            if (message.isNotBlank()) Caption(message)
+            Text("朗读语速", style = MaterialTheme.typography.titleSmall)
+            Row(Modifier.fillMaxWidth().background(palette.subSurface, RoundedCornerShape(16.dp)).padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(.8f to "慢速", 1f to "自然", 1.05f to "轻快").forEach { (value, label) ->
+                    val selected = rate == value
+                    SoftButton(label, Modifier.weight(1f), color = if (selected) palette.buttonBg else palette.subSurface,
+                        ink = if (selected) palette.buttonText else palette.inkSoft) {
+                        stop()
+                        if (conversation == null) localRate = value else conversation.changeReadingRate(value)
+                    }
+                }
+            }
+            if (elder && state.cloudAllowed) TextButton(enabled = !state.busy, onClick = {
+                stop()
+                model.select(null, false) { conversation?.selectVoice(null, "念念普通声音") }
+            }) { Text("关闭家人音色朗读") }
+        }
+        if (members.isNotEmpty()) SoftButton(if (managing) "返回音色列表" else "录制和管理音色",
+            Modifier.fillMaxWidth(), color = palette.buttonBg, ink = palette.buttonText) {
+            stop()
+            managing = !managing
+        }
+        if (managing) FamilyVoicesPanel(model, family, user, members)
+    }
+}
+
+@Composable
+private fun VoicePreviewWave() {
+    val palette = LocalSlatePalette.current
+    val wave = rememberInfiniteTransition(label = "试听波形")
+    val phase by wave.animateFloat(0f, 6.283f, infiniteRepeatable(tween(1000, easing = LinearEasing)), label = "波形")
+    Row(Modifier.fillMaxWidth().height(28.dp).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        repeat(16) { index ->
+            val height = 5 + 17 * kotlin.math.abs(kotlin.math.sin(phase + index * .58f))
+            Box(Modifier.weight(1f).height(height.dp).clip(CircleShape).background(palette.positive))
+        }
+        Text("正在试听", color = palette.inkSoft, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+private fun ScrubWavePlayer(pcm: ByteArray, rate: Float, offset: Float, seek: (Float) -> Unit) {
+    val palette = org.example.niannian.ui.LocalSlatePalette.current
+    val levels = remember(pcm) {
+        List(56) { index ->
+            val first = index * (pcm.size / 2) / 56
+            val end = (index + 1) * (pcm.size / 2) / 56
+            (first until end step 8).maxOfOrNull { kotlin.math.abs(pcm[it * 2 + 1].toInt()) } ?: 0
+        }
+    }
+    val progress = remember(pcm) { androidx.compose.animation.core.Animatable(offset) }
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(pcm, offset, rate) {
+        progress.snapTo(offset)
+        progress.animateTo(1f, tween(((1f - offset) * pcm.size / 48 / rate).toInt(), easing = LinearEasing))
+    }
+    val position = dragging ?: progress.value
+    Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            levels.forEachIndexed { i, amplitude ->
+                Box(Modifier.weight(1f).height((4 + 38f * amplitude / 128).dp).clip(CircleShape)
+                    .background(if (i < position * levels.size) palette.positive else palette.inkMute))
             }
         }
+        androidx.compose.material3.Slider(position, { dragging = it },
+            onValueChangeFinished = { dragging?.let(seek); dragging = null },
+            colors = androidx.compose.material3.SliderDefaults.colors(activeTrackColor = androidx.compose.ui.graphics.Color.Transparent,
+                inactiveTrackColor = androidx.compose.ui.graphics.Color.Transparent, thumbColor = palette.ink))
     }
 }

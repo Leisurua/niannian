@@ -1,23 +1,158 @@
 package org.example.niannian.feature.reminder
 
 import android.app.DatePickerDialog
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.example.niannian.core.common.parseApiInstant
+import org.example.niannian.feature.family.NianNianIcons
 import org.example.niannian.ui.*
 import org.json.JSONObject
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-internal fun ReminderManagementPage(model: ReminderModel, family: String, user: String, subject: String,
-    enabled: Boolean) {
+internal fun QuickAddReminderCard(
+    model: ReminderModel,
+    family: String,
+    user: String,
+    subject: String,
+    enabled: Boolean,
+    onOpenFullEditor: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val palette = LocalSlatePalette.current
+    val state by model.state.collectAsState()
+    val bound = state.family == family && state.user == user
+    val editable = enabled && bound && !state.busy && !state.offline && subject.isNotBlank()
+    var time by remember { mutableStateOf("15:00") }
+    var title by remember { mutableStateOf("") }
+    var pickingTime by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(palette.subSurface)
+            .border(1.dp, palette.line, RoundedCornerShape(22.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("添加每日生活提醒", color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "更多选项",
+                Modifier
+                    .clip(CircleShape)
+                    .clickable(enabled = editable, role = Role.Button) {
+                        onClose()
+                        onOpenFullEditor()
+                    }
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                color = palette.inkSoft,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White)
+                    .clickable(enabled = editable, role = Role.Button) { pickingTime = true }
+                    .padding(horizontal = 11.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(time, color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (title.isEmpty()) Text("例如：测量血压 / 午休", color = palette.inkMute, fontSize = 13.sp, maxLines = 1)
+                BasicTextField(
+                    value = title,
+                    onValueChange = { title = it.take(120) },
+                    singleLine = true,
+                    enabled = editable,
+                    modifier = Modifier.fillMaxWidth(),
+                    cursorBrush = SolidColor(palette.ink),
+                    textStyle = TextStyle(color = palette.ink, fontSize = 13.5.sp),
+                )
+            }
+            val ready = editable && title.isNotBlank()
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (ready) palette.buttonBg else palette.buttonBg.copy(alpha = 0.32f))
+                    .clickable(enabled = ready, role = Role.Button) {
+                        model.save(
+                            owner = subject,
+                            title = title.trim(),
+                            content = "",
+                            date = LocalDate.now().toString(),
+                            time = time,
+                            zone = ZoneId.systemDefault().id,
+                            type = "WATER",
+                            daily = true,
+                            confirmed = false,
+                            onSaved = {
+                                title = ""
+                                onClose()
+                            },
+                        )
+                    }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Text("确定", color = palette.buttonText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+    if (pickingTime) {
+        NianNianTimePickerDialog(
+            initial = runCatching { LocalTime.parse(time) }.getOrDefault(LocalTime.of(15, 0)),
+            close = { pickingTime = false },
+            select = { time = it.format(DateTimeFormatter.ofPattern("HH:mm")) },
+        )
+    }
+}
+
+@Composable
+internal fun ReminderManagementPage(
+    model: ReminderModel,
+    family: String,
+    user: String,
+    subject: String,
+    enabled: Boolean,
+    showCreateButton: Boolean = true,
+    doneRuleIds: Set<String> = emptySet(),
+) {
     val state by model.state.collectAsState()
     val bound = state.family == family && state.user == user
     val editable = enabled && bound && !state.busy && !state.offline && subject.isNotBlank()
@@ -31,21 +166,89 @@ internal fun ReminderManagementPage(model: ReminderModel, family: String, user: 
     if (bound && state.error.isNotBlank()) Text(state.error, color = Danger)
     if (bound && state.message.isNotBlank()) Caption(state.message)
     if (bound && state.offline) NianNianOfflineBanner("暂时无法同步长辈提醒。") { model.refresh() }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        SoftButton("＋ 添加", enabled = editable, color = Sage700, ink = androidx.compose.ui.graphics.Color.White) { create = true }
+    val palette = LocalSlatePalette.current
+    if (showCreateButton) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            SoftButton("加个提醒", enabled = editable, icon = NianNianIcons.Plus, color = palette.buttonBg, ink = palette.buttonText) { create = true }
+        }
     }
-    if (rules.isEmpty() && !state.busy && !state.offline) NianNianEmptyState("暂无提醒", "为长辈安排一件日常小事。")
-    rules.forEach { rule ->
-        val id = rule.getString("id")
-        NianNianCard(onClick = { detail = id }) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(rule.getString("schedule_time_local").take(5), color = Persimmon700, style = MaterialTheme.typography.titleLarge)
-                Column(Modifier.weight(1f)) {
-                    Text(rule.getString("title"), style = MaterialTheme.typography.titleSmall)
-                    rule.optString("content").takeIf { it.isNotBlank() }?.let { Caption(it) }
+    if (rules.isEmpty() && !state.busy && !state.offline) NianNianEmptyState("暂无提醒", "点右上角「+」为长辈安排一件日常小事。")
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        rules.forEach { rule ->
+            val id = rule.getString("id")
+            val doneToday = id in doneRuleIds
+            val isMed = rule.optString("type") == "MEDICATION"
+            val timeText = rule.getString("schedule_time_local").take(5)
+            val contentText = rule.optString("content")
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable(role = Role.Button) { detail = id }
+                    .padding(horizontal = 6.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (doneToday) palette.positive else palette.subSurface),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        when {
+                            doneToday -> NianNianIcons.Check
+                            isMed -> NianNianIcons.Pill
+                            else -> NianNianIcons.Clock
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp),
+                        tint = if (doneToday) Color.White else palette.inkSoft,
+                    )
                 }
-                if (rule.optString("type") == "MEDICATION") StatusTag("用药", Persimmon50, Persimmon700)
-                else Caption("详情 ›")
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .alpha(if (doneToday) 0.55f else 1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            rule.getString("title"),
+                            color = palette.ink,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textDecoration = if (doneToday) TextDecoration.LineThrough else TextDecoration.None,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (isMed) {
+                            Text(
+                                "用药",
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(Persimmon50)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                                color = Persimmon700,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    val sub = contentText.ifBlank {
+                        if (rule.optString("recurrence_kind") == "DAILY") "每日定时提醒" else "单次提醒"
+                    }
+                    Text(sub, color = palette.inkMute, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(
+                    if (doneToday) "已完成" else timeText,
+                    color = if (doneToday) palette.positive else palette.ink,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
             }
         }
     }

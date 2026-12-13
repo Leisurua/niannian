@@ -31,7 +31,8 @@ data class FamilyLetter(
     val senderId: String = "",
     val senderName: String = "",
     val sendStatus: SendStatus = SendStatus.SENT,
-    val idempotencyKey: String = ""
+    val idempotencyKey: String = "",
+    val readAt: Instant? = null
 ) {
     val isRead: Boolean
         get() = if (outgoing) receipts.any { it.second == "READ" }
@@ -87,6 +88,7 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
         operation = tasks.launch {
             try {
                 refreshJob?.join()
+                readJob?.join()
                 runAction(stamp, family) { work(stamp, family) }
             } finally { if (stamp == generation) current.value = current.value.copy(busy = false) }
         }
@@ -142,6 +144,10 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
                     time = row.getString("created_at"),
                     outgoing = box == "OUTBOX",
                     receipts = statuses,
+                    readAt = (0 until receipts.length()).mapNotNull { i ->
+                        val timestamp = receipts.getJSONObject(i).optString("read_at")
+                        runCatching { org.example.niannian.core.common.parseApiInstant(timestamp) }.getOrNull()
+                    }.maxOrNull(),
                     senderId = row.optString("sender_user_id", ""),
                     senderName = row.optString("sender_name", "")
                 ))
@@ -157,7 +163,7 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
 
     fun refresh() {
         val state = current.value
-        if (state.busy || state.family.isBlank() || refreshJob?.isActive == true) return
+        if (state.busy || state.family.isBlank() || refreshJob?.isActive == true || readJob?.isActive == true) return
         val stamp = generation
         if (!state.loaded) current.value = state.copy(loading = true)
         refreshJob = tasks.launch { runAction(stamp, state.family) { load(stamp, state.family) } }
@@ -285,10 +291,10 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
         }
     }
 
-    fun markAllRead() {
+    fun markVisibleRead(visibleLetters: Set<String>) {
         val state = current.value
-        if (state.family.isBlank() || readJob?.isActive == true) return
-        val unreadIds = state.items.filter { it.isUnreadIncoming }
+        if (state.family.isBlank() || state.busy || readJob?.isActive == true) return
+        val unreadIds = state.items.filter { it.isUnreadIncoming && it.id in visibleLetters }
             .flatMap { it.receipts }
             .filter { it.second != "READ" }
             .map { it.first }
@@ -296,6 +302,7 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
         val stamp = generation
         val family = state.family
         readJob = tasks.launch {
+            refreshJob?.join()
             runAction(stamp, family, clearOnError = false) {
                 for (receiptId in unreadIds) {
                     if (stamp != generation) return@runAction
@@ -307,4 +314,16 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
     }
 
     override fun onCleared() { clear(); super.onCleared() }
+}
+
+internal fun outgoingReceipt(item: FamilyLetter): String {
+    val time = item.readAt?.atZone(java.time.ZoneId.systemDefault())
+        ?.format(java.time.format.DateTimeFormatter.ofPattern(" HH:mm")).orEmpty()
+    val count = item.receipts.count { it.second == "READ" }
+    return when {
+        count > 0 && count == item.receipts.size -> "✓✓ 已读$time"
+        count > 0 -> "✓✓ " + count + "/" + item.receipts.size + " 已读$time"
+        item.receipts.any { it.second == "RECEIVED" } -> "✓ 已送达"
+        else -> "○ 未读"
+    }
 }

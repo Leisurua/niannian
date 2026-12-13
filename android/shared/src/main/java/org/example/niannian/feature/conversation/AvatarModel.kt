@@ -72,7 +72,7 @@ class AvatarModel(private val gateway: PortraitGateway, private val store: Avata
                 importing?.cancel(); importGeneration++
                 store.invalidate()
                 current.value = AvatarState(family = family, user = user,
-                    message = "自定义形象需本人允许“数字人形象”授权，默认形象仍可使用。")
+                    message = "自定义形象需要您本人同意照片肖像授权，默认形象仍可使用。")
                 return
             }
             val until = minOf(requestedAt.plusSeconds(30), grant.expiresAt ?: Instant.MAX)
@@ -93,7 +93,7 @@ class AvatarModel(private val gateway: PortraitGateway, private val store: Avata
             current.value = current.value.copy(grantId = grant.id, validUntil = until, pack = pack,
                 packChecksum = if (pack == null) "" else checksum,
                 storageRevision = store.revision.value,
-                message = if (pack == null) "可导入用 Talking Head Anime 3 制作的角色包。" else current.value.message)
+                message = if (pack == null) "您也可以从这台设备选择形象文件。" else current.value.message)
             expiry = tasks.launch {
                 delay(Duration.between(Instant.now(), until).toMillis().coerceAtLeast(0))
                 if (generation == stamp) {
@@ -126,7 +126,7 @@ class AvatarModel(private val gateway: PortraitGateway, private val store: Avata
         val stamp = generation
         val importStamp = ++importGeneration
         val revision = store.revision.value
-        current.value = snapshot.copy(busy = true, message = "正在读取角色包…")
+        current.value = snapshot.copy(busy = true, message = "正在打开形象文件…")
         importing = tasks.launch {
             try {
                 val grant = withTimeout(10000) { gateway.grant(snapshot.family, snapshot.user) }
@@ -147,9 +147,9 @@ class AvatarModel(private val gateway: PortraitGateway, private val store: Avata
                 }
             } catch (cancelled: CancellationException) {
                 if (cancelled !is TimeoutCancellationException) throw cancelled
-                if (stamp == generation) current.value = current.value.copy(message = "读取角色包超时，请重试。")
+                if (stamp == generation) current.value = current.value.copy(message = "打开形象文件花了太久，请再试一次。")
             } catch (_: Exception) {
-                if (stamp == generation) current.value = current.value.copy(message = "角色包无效或无法读取，请使用念念制作脚本重新导出。")
+                if (stamp == generation) current.value = current.value.copy(message = "打不开这个形象文件，请换一个文件试试。")
             } finally {
                 if (stamp == generation && importStamp == importGeneration) current.value = current.value.copy(busy = false)
             }

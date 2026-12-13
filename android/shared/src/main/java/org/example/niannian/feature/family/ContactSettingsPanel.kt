@@ -17,6 +17,7 @@ import org.json.JSONObject
 import org.json.JSONArray
 import org.example.niannian.feature.notification.validPushSubscription
 import org.example.niannian.ui.Caption
+import org.example.niannian.ui.Confirm
 
 @Composable
 internal fun ContactSettingsPanel(model: CompanionModel, family: String, unavailable: Boolean) {
@@ -69,7 +70,7 @@ private fun ContactEditor(model: CompanionModel, family: String) {
                 else apply(result)
                 message = when (method) { "PUT" -> "联系方式已保存。"; "DELETE" -> "联系方式已删除。"; else -> "已同步本人的联系方式。" }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { version = null; phone = ""; topic = ""; subscription = null; message = "操作结果未确认，请刷新核对网络或服务端联系人配置。" }
+            catch (_: Exception) { version = null; phone = ""; topic = ""; subscription = null; message = "还无法确认是否保存，请联网后刷新查看。" }
             finally { busy = false }
         }
     }
@@ -84,8 +85,8 @@ private fun ContactEditor(model: CompanionModel, family: String) {
                 Row { Checkbox(share, { share = it }, enabled = !busy); Text("允许获授权的处理人查看我的号码") }
                 Row { Checkbox(emergency, { emergency = it }, enabled = !busy); Text("愿意作为本家庭紧急联系人") }
                 Text("紧急联系人仍需家庭处理权限和长辈授权；登记不代表已经获得授权。")
-                Text("及时通知（ntfy）：" + if (pushStatus == "AVAILABLE") "服务已配置，需完成本机订阅" else "服务端尚未开启真实推送")
-                OutlinedTextField(topic, { topic = it; subscription = null }, label = { Text("管理员分配给本人的私有主题（可留空）") }, enabled = !busy)
+                Text(if (pushStatus == "AVAILABLE") "开启本机通知后可及时收到消息。" else "系统通知暂不可用。")
+                OutlinedTextField(topic, { topic = it; subscription = null }, label = { Text("通知接收码（选填）") }, enabled = !busy)
                 Text("保存后打开 ntfy 订阅，使用本人的订阅账号登录并开启即时投递和系统通知；在对应长辈的关注事件页勾选“推送”。消息到达后可直接打开念念核实处理。")
                 Button(onClick = { execute("PUT") }, enabled = !busy) { Text("保存本人联系方式") }
                 subscription?.let { link ->
@@ -116,16 +117,17 @@ private fun ContactEditor(model: CompanionModel, family: String) {
         }
     }
     consentChange?.let { change ->
-        AlertDialog(onDismissRequest = { consentChange = null }, title = { Text("确认更改这位家人的授权") },
-            text = { Text(if (change.third == null) "允许这位家人在具备家庭权限时查看对应关注信息并接收通知。您可以随时撤回。" else "撤回后将停止这位家人的相应访问和待发通知。") },
-            confirmButton = { TextButton(onClick = {
-                consentChange = null; busy = true
-                scope.launch {
-                    try { model.contactConsent(family, change.first, change.second, change.third); apply(model.contact(family)); message = "授权已更新。" }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { recipients = emptyList(); message = "授权更新结果未确认，请刷新核对。" }
-                    finally { busy = false }
-                }
-            }) { Text("确认") } }, dismissButton = { TextButton(onClick = { consentChange = null }) { Text("取消") } })
+        Confirm("确认更改这位家人的授权",
+            if (change.third == null) "允许这位家人在具备家庭权限时查看对应关注信息并接收通知。您可以随时撤回。"
+            else "撤回后，这位家人将无法查看对应信息，也不会收到还未发出的通知。",
+            close = { consentChange = null }, label = if (change.third == null) "确认授权" else "确认撤回") {
+            consentChange = null; busy = true
+            scope.launch {
+                try { model.contactConsent(family, change.first, change.second, change.third); apply(model.contact(family)); message = "授权已更新。" }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { recipients = emptyList(); message = "授权更新结果未确认，请刷新核对。" }
+                finally { busy = false }
+            }
+        }
     }
 }

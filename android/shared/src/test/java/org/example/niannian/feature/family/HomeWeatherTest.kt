@@ -1,10 +1,12 @@
 package org.example.niannian.feature.family
 
 import kotlinx.coroutines.*
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.Instant
+import java.time.LocalDate
 
 class HomeWeatherTest {
     private val now = Instant.parse("2026-10-23T06:00:00Z")
@@ -69,6 +71,56 @@ class HomeWeatherTest {
         delayed.complete(Unit); yield(); yield()
         assertEquals(second, model.state.value.city)
         assertEquals(20.0, model.state.value.weather!!.temperature, 0.01)
-        model.pause(); assertNull(model.state.value.weather)
+        model.pause(); assertNull(model.state.value.weather); assertNull(model.state.value.detail)
+    }
+
+    @Test fun parseWeatherDetailExtractsComfortHourlyAndSevenDayForecast() {
+        val currentJson = payload()
+        currentJson.getJSONObject("current")
+            .put("apparent_temperature", 14.2)
+            .put("relative_humidity_2m", 78)
+            .put("wind_speed_10m", 11.4)
+        val hourlyTimes = JSONArray()
+        val hourlyTemps = JSONArray()
+        val hourlyCodes = JSONArray()
+        val hourlyPrecip = JSONArray()
+        for (h in 0 until 26) {
+            hourlyTimes.put(now.plusSeconds(h * 3600L).epochSecond)
+            hourlyTemps.put(16.0 + h * 0.2)
+            hourlyCodes.put(if (h % 2 == 0) 3 else 51)
+            hourlyPrecip.put(if (h % 2 == 0) 10 else 45)
+        }
+        currentJson.put("hourly", JSONObject()
+            .put("time", hourlyTimes)
+            .put("temperature_2m", hourlyTemps)
+            .put("weather_code", hourlyCodes)
+            .put("precipitation_probability", hourlyPrecip))
+
+        val dailyTimes = JSONArray()
+        val dailyCodes = JSONArray()
+        val dailyMin = JSONArray()
+        val dailyMax = JSONArray()
+        for (d in 0 until 7) {
+            dailyTimes.put(now.plusSeconds(d * 86400L).epochSecond)
+            dailyCodes.put(if (d == 0) 51 else 1)
+            dailyMin.put(9.0 + d)
+            dailyMax.put(18.0 + d)
+        }
+        currentJson.put("daily", JSONObject()
+            .put("time", dailyTimes)
+            .put("weather_code", dailyCodes)
+            .put("temperature_2m_min", dailyMin)
+            .put("temperature_2m_max", dailyMax))
+
+        val parsed = requireNotNull(parseWeatherDetail(currentJson, weather))
+        assertEquals(14.2, parsed.apparentTemperature!!, 0.01)
+        assertEquals(78, parsed.humidity)
+        assertEquals(11.4, parsed.windSpeedKmh!!, 0.01)
+        assertEquals(24, parsed.hourly.size)
+        assertEquals(45, parsed.hourly[1].precipitationProbability)
+        assertEquals(7, parsed.daily.size)
+        assertEquals(LocalDate.of(2026, 10, 23), parsed.daily.first().date)
+        assertEquals(9.0, parsed.daily.first().tempMin, 0.01)
+        assertEquals(18.0, parsed.daily.first().tempMax, 0.01)
     }
 }

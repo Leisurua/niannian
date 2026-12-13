@@ -1,6 +1,6 @@
 package org.example.niannian.feature.conversation
 
-import org.example.niannian.ui.PersimmonCompanionOrb
+import org.example.niannian.ui.*
 
 import android.content.ActivityNotFoundException
 import android.graphics.BitmapFactory
@@ -8,7 +8,13 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -116,11 +122,10 @@ fun CompanionAvatar(size: Dp = 148.dp, phase: CompanionPhase = CompanionPhase.ID
         }
     }
     val image = decoded?.get(phase)
-    if (pack == null) {
+    if (pack == null || image == null) {
         PersimmonCompanionOrb(size, phase, modifier)
         return
     }
-    if (image == null) { Box(modifier.size(size)) { Text("正在读取角色图片…") }; return }
     val clip = pack.clips.getValue(phase)
     var frame by remember(pack, phase) { mutableIntStateOf(0) }
     LaunchedEffect(pack, phase) {
@@ -134,20 +139,73 @@ fun CompanionAvatar(size: Dp = 148.dp, phase: CompanionPhase = CompanionPhase.ID
 }
 
 @Composable
+internal fun AvatarStudio(canChange: Boolean, authorized: Boolean, onRevoke: () -> Unit) {
+    val palette = LocalSlatePalette.current
+    val appearance = LocalAvatarModel.current?.state?.collectAsState()?.value
+    var phase by remember { mutableStateOf(CompanionPhase.IDLE) }
+    var revoke by remember(authorized) { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).slateHeader(palette).padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("看看小念的表情", color = Color.White.copy(alpha = .72f))
+            CompanionAvatar(148.dp, phase)
+            PhaseChoices(phase, dark = true) { phase = it }
+        }
+        NianNianCard(color = palette.subSurface, cornerRadius = 22.dp, spacing = 0.dp, padding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+            SettingsRow("经典柿子小念", if (appearance?.pack == null) "当前使用" else "随时可以换回来",
+                icon = org.example.niannian.feature.family.NianNianIcons.HeartOutline)
+            if (appearance?.pack != null) {
+                SettingsDivider()
+                SettingsRow("照片定制或本机形象", "当前使用")
+            }
+        }
+        NianNianCard(color = palette.subSurface, cornerRadius = 22.dp, spacing = 12.dp, padding = PaddingValues(18.dp)) {
+            AvatarControls()
+        }
+        if (authorized) {
+            TextButton(onClick = { revoke = true }, enabled = canChange, modifier = Modifier.fillMaxWidth()) {
+                Text("撤回照片肖像授权", color = Danger)
+            }
+        }
+    }
+    if (revoke) Confirm("撤回照片肖像授权？", "小念会换回经典柿子形象，已上传的照片和制作的形象会进入清理。",
+        close = { revoke = false }, label = "撤回授权", enabled = canChange) { onRevoke() }
+}
+
+@Composable
+private fun PhaseChoices(phase: CompanionPhase, dark: Boolean = false, select: (CompanionPhase) -> Unit) {
+    val palette = LocalSlatePalette.current
+    val labels = listOf("微笑待机", "专注倾听", "思考中", "轻声播报")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        CompanionPhase.entries.chunked(2).forEach { options ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                options.forEach { option ->
+                    SoftButton(labels[option.ordinal], Modifier.weight(1f).semantics { selected = phase == option },
+                        color = if (phase == option) (if (dark) Color.White else palette.buttonBg)
+                            else if (dark) Color.White.copy(alpha = .12f) else palette.subSurface,
+                        ink = if (phase == option && !dark) palette.buttonText else if (dark && phase != option) Color.White
+                            else palette.ink) { select(option) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun AvatarControls() {
     val model = LocalAvatarModel.current ?: return
     val state by model.state.collectAsState()
     val importAvatar = LocalAvatarImport.current
-    Text("陪伴形象", fontSize = 22.sp)
+    Text("自定义陪伴形象", fontSize = 20.sp)
     if (state.message.isNotBlank()) Text(state.message, fontSize = 18.sp)
     Button(onClick = { importAvatar?.invoke() }, enabled = importAvatar != null && state.allowed && !state.busy,
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-        Text(if (state.busy) "正在导入…" else "导入角色包（ZIP）", fontSize = 20.sp)
+        Text(if (state.busy) "正在导入…" else "选择形象文件", fontSize = 20.sp)
     }
-    TextButton(onClick = { model.remove() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text("删除本机形象并恢复默认", fontSize = 18.sp)
+    if (state.pack != null) TextButton(onClick = { model.remove() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text("删除这台设备上的形象，换回小柿子", fontSize = 18.sp)
     }
-    state.pack?.let { Text(it.credits, fontSize = 14.sp) }
+
     PhotoAvatarControls()
 }
 
@@ -164,53 +222,65 @@ private fun PhotoAvatarControls() {
     if (state.available) {
         OutlinedButton(onClick = { showPhotoSources = true }, enabled = canSelectPhoto,
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("用照片制作形象", fontSize = 20.sp) }
-    }
+    } else if (state.message.isBlank()) Caption("现在还不能用照片制作形象，可以先用经典柿子小念。")
     if (showPhotoSources && canSelectPhoto) {
         AlertDialog(
             onDismissRequest = { showPhotoSources = false },
+            containerColor = PaperCard,
+            shape = RoundedCornerShape(28.dp),
             title = { Text("选择照片来源") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { showPhotoSources = false; photoActions.takePhoto() },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("拍摄", fontSize = 20.sp) }
-                    OutlinedButton(onClick = { showPhotoSources = false; photoActions.pickPhoto() },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("从相册里选取", fontSize = 20.sp) }
+                    NianNianPrimaryButton("拍摄") { showPhotoSources = false; photoActions.takePhoto() }
+                    SoftButton("从相册里选取", Modifier.fillMaxWidth()) { showPhotoSources = false; photoActions.pickPhoto() }
                 }
             },
-            confirmButton = { TextButton(onClick = { showPhotoSources = false }) { Text("取消") } }
+            confirmButton = { SoftButton("取消") { showPhotoSources = false } }
         )
     }
     photoActions?.error?.let { Text(it, fontSize = 18.sp) }
     if (state.message.isNotBlank()) Text(state.message, fontSize = 18.sp)
     state.job?.let { job ->
         Text(job.label, fontSize = 20.sp)
-        if (job.error.isNotBlank()) Text("可以取消此任务并重新选择照片；如持续失败，请联系管理员。")
+        if (running) {
+            val step = listOf("UPLOADING", "QUEUED", "STYLIZING", "PREPARING", "RENDERING").indexOf(job.status)
+            val progress by androidx.compose.animation.core.animateFloatAsState((step + 1) / 6f,
+                SlateSprings.Card, label = "制作进度")
+            androidx.compose.material3.LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(),
+                color = LocalSlatePalette.current.positive, trackColor = LocalSlatePalette.current.subSurface)
+        }
+        if (job.error.isNotBlank()) Text("可以取消这次制作，再选一张照片试试。")
         state.preview?.takeIf { appearance?.allowed == true && appearance.grantId == job.grantId }?.let { preview ->
             CompanionAvatar(size = 240.dp, phase = phase, previewPack = preview)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                CompanionPhase.entries.forEach { option ->
-                    TextButton(onClick = { phase = option }, modifier = Modifier.weight(1f)) {
-                        Text(when (option) { CompanionPhase.IDLE -> "待机"; CompanionPhase.LISTENING -> "倾听"; CompanionPhase.THINKING -> "思考"; else -> "说话" })
-                    }
-                }
-            }
-            Text("请核对形象是否满意。此处说话动作为无声预览，启用后才跟随实际播音。")
+            PhaseChoices(phase) { phase = it }
+            Text("看看这个形象是否合意。启用后，形象会跟随小念的声音开口说话。")
             Button(onClick = model::confirm, enabled = !state.busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("确认并启用这个形象", fontSize = 20.sp) }
         }
-        OutlinedButton(onClick = model::cancel, enabled = !state.busy) { Text("取消任务并删除服务端资源") }
+        if (job.status == "ACTIVE") {
+            var remove by remember(job.id) { mutableStateOf(false) }
+            TextButton(onClick = { remove = true }, enabled = !state.busy) { Text("删除照片形象") }
+            if (remove) Confirm("删除照片形象？", "小念会换回经典柿子，上传的照片和制作的形象会进入清理。",
+                close = { remove = false }, label = "确认删除", enabled = !state.busy, action = model::cancel)
+        } else OutlinedButton(onClick = model::cancel, enabled = !state.busy) {
+            Text("取消制作并删除照片和形象")
+        }
     }
     state.photo?.let { bytes ->
         val image = remember(bytes) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
         AlertDialog(onDismissRequest = model::dismissPhoto,
-            title = { Text("授权使用这张照片制作形象") },
+            containerColor = PaperCard, shape = RoundedCornerShape(28.dp),
+            title = { Text("照片肖像授权") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 image?.let { Image(it, contentDescription = "待制作的人物照片", modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp)) }
-                Text("处理服务：${state.providerLabel}")
-                Text(state.notice)
+                val service = state.providerLabel.substringBefore(" · ").takeIf { it in setOf("千问", "豆包") }
+                Text(if (service == null) "照片会上传到念念的私有空间，再交给图像服务制作。"
+                    else "照片会上传到念念的私有空间，再交给" + service + "制作。")
+                Text("做好后由您先看，确认后才会启用。小念仍然是 AI，您可以随时撤回授权。")
                 Text("请使用本人或已获本人同意的照片。上传不会自动启用形象。")
             } },
-            confirmButton = { TextButton(onClick = model::create, enabled = state.available && !state.busy && !running) { Text("同意并开始制作") } },
-            dismissButton = { TextButton(onClick = model::dismissPhoto) { Text("取消") } })
+            confirmButton = { NianNianPrimaryButton("同意并开始制作", Modifier,
+                enabled = state.available && !state.busy && !running, onClick = model::create) },
+            dismissButton = { SoftButton("取消", onClick = model::dismissPhoto) })
     }
 }

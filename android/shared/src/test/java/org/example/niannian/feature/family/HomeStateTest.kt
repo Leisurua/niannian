@@ -19,7 +19,7 @@ class HomeStateTest {
     @Test fun elderTabSelectionSurvivesRefreshAndRestoresAnyOfTheFourPages() {
         val navigation = ElderNavigationState()
         assertEquals(ElderTab.TODAY, navigation.tab)
-        assertEquals(listOf("今日", "聊聊", "记忆", "我的"), ElderTab.entries.map { it.label })
+        assertEquals(listOf("首页", "对话", "日程", "我的"), ElderTab.entries.map { it.label })
         val saveScope = androidx.compose.runtime.saveable.SaverScope { it is String }
         for (target in ElderTab.entries) {
             for (start in ElderTab.entries) {
@@ -37,8 +37,8 @@ class HomeStateTest {
             listOf("a" to "READ", "b" to "RECEIVED", "c" to "QUEUED"))
         val messages = MessageState(family = "family-a", user = "elder-a", items = listOf(letter), loaded = true)
         assertEquals(listOf(letter), homeMessageItems(connected, messages))
-        assertEquals("已读 1 · 已接收未读 1 · 等待接收 1", homeReceiptLabel(letter))
-        assertEquals("暂无回执", homeReceiptLabel(letter.copy(receipts = emptyList())))
+        assertEquals("✓✓ 1/3 已读", homeReceiptLabel(letter))
+        assertEquals("○ 未读", homeReceiptLabel(letter.copy(receipts = emptyList())))
         for (account in listOf(connected.copy(loggedIn = false), connected.copy(userId = "elder-b"),
             connected.copy(offline = true), connected.copy(error = "权限已变更"),
             connected.copy(selected = connected.selected!!.copy(id = "family-b")))) {

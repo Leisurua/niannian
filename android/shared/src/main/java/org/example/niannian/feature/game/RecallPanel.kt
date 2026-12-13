@@ -1,6 +1,11 @@
 package org.example.niannian.feature.game
 
+import android.content.Intent
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -33,15 +38,15 @@ import org.example.niannian.feature.memory.MemoryModel
 import org.example.niannian.ui.*
 
 private val generalPrompts = listOf(
-    "小时候，您最喜欢玩什么？",
-    "有没有一道菜，让您想起一次开心的团聚？",
-    "过去常去的地方里，哪一个最让您怀念？",
-    "哪首歌会让您想起一段好时光？",
+    "小时候的游戏" to "小时候，您最喜欢玩什么？常和谁一起玩？",
+    "家的味道" to "有没有一道菜，让您想起一次开心的团聚？",
+    "熟悉的老地方" to "过去常去的地方里，哪一个最让您怀念？",
+    "光阴留声" to "哪首歌会让您想起一段好时光？",
 )
 
 @Composable
 internal fun RecallPanel(model: MemoryModel, familyId: String, allowed: Boolean, scale: Float,
-    onChat: ((String) -> Unit)? = null, close: () -> Unit) {
+    onChat: ((String) -> Unit)? = null, behind: (@Composable () -> Unit)? = null, close: () -> Unit) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     var useFamily by remember(familyId, allowed) { mutableStateOf(false) }
     var turn by remember { mutableIntStateOf(0) }
@@ -61,26 +66,40 @@ internal fun RecallPanel(model: MemoryModel, familyId: String, allowed: Boolean,
         }
     }
     val available = if (personal) titles.orEmpty() else emptyList()
-    val prompt = if (available.isEmpty()) generalPrompts[turn % generalPrompts.size]
-        else "想想「${available[turn % available.size]}」。当时有没有一件令您印象深刻的小事？"
+    val publicTopic = generalPrompts[turn % generalPrompts.size]
+    val privateTitle = available.getOrNull(turn % available.size.coerceAtLeast(1))
+    val title = privateTitle ?: publicTopic.first
+    val prompt = if (privateTitle == null) publicTopic.second else "想想「" + privateTitle + "」。当时有哪件小事最难忘？"
+    val context = LocalContext.current
+    val palette = LocalSlatePalette.current
 
-    NianNianBottomSheet("老时光问答", close) {
-                StatusTag("轻松一刻")
-                Text(prompt, fontSize = (22 * scale).sp,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                Text(when {
-                    available.isNotEmpty() -> "来自本人获准使用、已确认的家庭记忆"
-                    personal && titles == null -> "正在核对家庭记忆，您可以先看通用题目。"
-                    personal -> "当前没有可用的家庭记忆，已显示通用题目。"
-                    else -> "通用题目"
-                }, fontSize = (16 * scale).sp)
-                Caption("随意想一想。您可以自己回忆，也可以主动请小念陪您聊。")
-                if (allowed) {
-                    OutlinedButton(onClick = { useFamily = !useFamily }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                        Text(if (useFamily) "换用通用题目" else "使用我的家庭记忆", fontSize = (18 * scale).sp)
-                    }
+    SlatePushPage("温暖回忆引导", "从一件熟悉的小事说起", close, behind) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            androidx.compose.runtime.key(personal) { Crossfade(title to prompt, label = "回忆话题") { (topic, question) ->
+                NianNianCard(color = palette.subSurface, cornerRadius = 26.dp, spacing = 12.dp) {
+                    Text(topic, style = MaterialTheme.typography.titleLarge, color = palette.ink)
+                    Text(question, fontSize = (20 * scale).sp, color = palette.ink,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    Caption(if (topic == publicTopic.first) "想起多少，就聊多少。" else "来自您同意使用的家庭记忆。")
                 }
-                if (onChat != null && !personal) NianNianPrimaryButton("和小念聊聊这题") { onChat(prompt) }
-                SoftButton("换一题", Modifier.fillMaxWidth()) { turn++ }
+            }
+            }
+            if (personal && titles == null) Caption("正在找您愿意一起回顾的记忆。")
+            if (personal && titles?.isEmpty() == true) Caption("还没有可用的家庭记忆，先聊聊这个话题吧。")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SoftButton("换一段回忆", Modifier.weight(1f), color = palette.subSurface, ink = palette.ink) { turn++ }
+                if (onChat != null && !personal) SoftButton("跟小念聊聊", Modifier.weight(1f),
+                    color = palette.buttonBg, ink = palette.buttonText) { onChat(prompt) }
+                if (onChat == null && !palette.elder) SoftButton("分享话题", Modifier.weight(1f),
+                    color = palette.buttonBg, ink = palette.buttonText) {
+                    val share = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, publicTopic.first + "\n" + publicTopic.second)
+                    context.startActivity(Intent.createChooser(share, "分享回忆话题"))
+                }
+            }
+            if (allowed) TextButton(onClick = { useFamily = !useFamily }) {
+                Text(if (useFamily) "看看其他话题" else "从我的家庭记忆里找")
+            }
+        }
     }
 }

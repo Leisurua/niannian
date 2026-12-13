@@ -89,7 +89,7 @@ class FamilyRepository(
                 connection.setRequestProperty("Accept", "application/zip")
                 connection.setRequestProperty("Authorization", "Bearer " + session.getString("access_token"))
                 val status = connection.responseCode
-                if (status != 200) throw ApiFailure(status, "EXPORT_FAILED", "服务端未能生成导出文件。")
+                if (status != 200) throw ApiFailure(status, "EXPORT_FAILED", "暂时无法生成您的数据文件，请稍后再试。")
                 check(connection.contentType?.substringBefore(';') == "application/zip")
                 val length = connection.contentLengthLong
                 val maximum = 1025L * 1024 * 1024 // Includes the ZIP container overhead.

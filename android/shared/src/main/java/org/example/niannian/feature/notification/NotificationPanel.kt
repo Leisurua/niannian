@@ -93,17 +93,18 @@ fun NotificationPanel(model: NotificationModel, family: String, user: String, su
     var zone by remember(state.timezone) { mutableStateOf(state.timezone) }
     var quietStart by remember(state.quietStart) { mutableStateOf(state.quietStart) }
     var quietEnd by remember(state.quietEnd) { mutableStateOf(state.quietEnd) }
-    Card(Modifier.fillMaxWidth()) {
+    Card(Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = LocalSlatePalette.current.subSurface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(if (elder) "我的求助" else "家人关注事件", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f))
                 if (!elder) SoftButton("免打扰", enabled = state.loaded) { preferencesOpen = true }
             }
-            Text(if (elder) "前台每 30 秒同步。这里显示求助是否发出，以及家人确认关注、联系或解决的进度。"
-                else "前台每 30 秒同步。识别提示不代表事实，处理结果由家属核实。")
+            Text(if (elder) "这里能看到求助有没有发出、家人有没有看到，以及后续进展。"
+                else "有需要时可以联系长辈，确认情况后把结果记在这里。")
             if (!elder && subjects.size > 1) subjects.forEach { (id, name) -> OutlinedButton(onClick = { selected = id }, enabled = !state.busy) { Text(name) } }
-            Text(state.message)
+            if (state.message.isNotBlank()) Caption(state.message)
             if (elder) Button(onClick = { model.requestHelp() }, enabled = !state.busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("向家人求助", fontSize = 24.sp) }
@@ -115,7 +116,7 @@ fun NotificationPanel(model: NotificationModel, family: String, user: String, su
                 if (item.failureCode.isNotBlank()) Text(helpFailureLabel(item.failureCode), color = MaterialTheme.colorScheme.error)
                 if (!elder && item.deliveries.isEmpty()) Text("暂无已发布的通知，可直接处理事件")
                 item.deliveries.forEach { Text(it) }
-                Button(onClick = { model.read(item) }, enabled = !state.busy) { Text(if (item.id.isNotBlank() && item.status in setOf("SENT", "DELIVERED")) "标记已读并查看" else "查看事件") }
+                Button(onClick = { model.read(item) }, enabled = !state.busy) { Text(if (item.id.isNotBlank() && item.status in setOf("SENT", "DELIVERED")) "查看新通知" else "查看事件") }
             }
             if (state.detail.isNotEmpty()) Text(state.detail, fontSize = 20.sp)
             state.event?.let { event ->
@@ -134,7 +135,7 @@ fun NotificationPanel(model: NotificationModel, family: String, user: String, su
                 if (event.resolvedAt.isNotBlank()) Text("解决时间：${event.resolvedAt}")
                 if (event.failureCode.isNotBlank()) Text(helpFailureLabel(event.failureCode), color = MaterialTheme.colorScheme.error)
                 event.history.forEach { Text(it) }
-                if ("ACKNOWLEDGE" in event.actions) Button(onClick = { model.handle("ACKNOWLEDGE") }, enabled = !state.busy) { Text("确认关注") }
+                if ("ACKNOWLEDGE" in event.actions) Button(onClick = { model.handle("ACKNOWLEDGE") }, enabled = !state.busy) { Text("确认知晓") }
                 if (event.canHandle && event.status in listOf("ACKNOWLEDGED", "CONTACTED")) {
                     if (event.contacts.isEmpty()) Text("尚无可用的共享联系人。请长辈或紧急联系人在家庭设置中登记本人号码并允许分享。")
                     event.contacts.forEach { contact ->
@@ -209,13 +210,10 @@ fun NotificationPanel(model: NotificationModel, family: String, user: String, su
             }, confirmButton = {})
     }
     confirmation?.let { action ->
-        AlertDialog(onDismissRequest = { confirmation = null },
-            title = { Text(signalActionLabel(action)) },
-            text = { Text(if (action == "CONTACT") "请确认您已经通过电话、留言或当面等方式与长辈取得联系。这是您的人工记录，应用无法确认电话是否接通。"
+        Confirm(signalActionLabel(action), if (action == "CONTACT") "请确认您已经通过电话、留言或当面等方式与长辈取得联系。这是您的人工记录，应用无法确认电话是否接通。"
                 else if (action == "FALSE_POSITIVE") "请确认此提示属于误报。系统会保存处理历史并取消尚未发送的通知。"
-                else "请在实际核实后标记解决；系统会保存您的确认及处理时间。") },
-            confirmButton = { TextButton(onClick = { confirmation = null; model.handle(action) }) { Text("确认保存") } },
-            dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } })
+                else "请在实际核实后标记解决；系统会保存您的确认及处理时间。",
+            close = { confirmation = null }, label = "确认保存") { model.handle(action) }
     }
 }
 
@@ -226,7 +224,7 @@ private fun helpFailureLabel(code: String) = when (code) {
 }
 
 fun signalStatusLabel(status: String) = when (status) {
-    "ACKNOWLEDGED" -> "已确认关注"
+    "ACKNOWLEDGED" -> "已确认知晓"
     "CONTACTED" -> "已联系（人工记录）"
     "RESOLVED" -> "已解决（人工确认）"
     "FALSE_POSITIVE" -> "已标记误报"
