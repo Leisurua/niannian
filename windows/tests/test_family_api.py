@@ -4,6 +4,7 @@ import json
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from unittest.mock import patch
 
 from niannian_family_client.api import (
     ApiError,
@@ -32,6 +33,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/health":
             self._reply(200, {"status": "ok", "environment": "test", "request_id": "health-1"})
         elif self.path == "/openapi.json":
+            if getattr(Handler, "hide_schema", False):
+                self._reply(404, {})
+                return
             self._reply(200, {"paths": {"/v1/auth/login": {}, "/v1/families": {}}})
         elif self.path.startswith("/v1/families"):
             self._reply(200, {"items": [{"id": "family-1", "name": "测试家庭"}]})
@@ -108,6 +112,17 @@ class ApiClientTests(unittest.TestCase):
         with self.assertRaises(ClientError):
             client.send_text_to_role("虚构文本")
         self.assertEqual(len(Handler.requests), before)
+
+    def test_hidden_schema_preserves_authenticated_calls_and_real_errors(self):
+        client = NianNianClient(self.url)
+        client.login()
+        with patch.object(Handler, "hide_schema", True, create=True):
+            client.register_family_device("family-1")
+            self.assertEqual(Handler.requests[-1]["authorization"], "Bearer access-test")
+            with self.assertRaises(ApiError) as failure:
+                client.list_devices()
+            self.assertEqual(failure.exception.code, "NOT_FOUND")
+            self.assertEqual(sum(req["path"] == "/openapi.json" for req in Handler.requests), 1)
 
     def test_personal_login_contract_and_transport(self):
         client = NianNianClient(self.url)

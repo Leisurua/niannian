@@ -31,6 +31,7 @@ def login(client, name, device='fictional-device'):
     response = client.post('/v1/auth/login', json={'credential': {'type':'DEMO','identifier': name},
                 'device':{'device_id':device,'name':'演示设备','app_version':'0.1.0'}})
     assert response.status_code == 201
+    assert response.headers['cache-control'] == 'no-store'
     result = response.json()
     return result, {'Authorization':'Bearer '+result['access_token']}
 
@@ -57,13 +58,18 @@ def test_login_refresh_reuse_revokes_only_current_user(system):
     other, other_headers = login(client, 'demo-other')
     rotated = client.post('/v1/auth/refresh', json={'refresh_token':first['refresh_token']})
     assert rotated.status_code == 200
-    assert client.get('/v1/me', headers=first_headers).status_code == 401
+    assert rotated.headers['cache-control'] == 'no-store'
+    revoked = client.get('/v1/me', headers=first_headers)
+    assert revoked.status_code == 401
+    assert revoked.headers['cache-control'] == 'no-store'
     replacement = rotated.json()
     reuse = client.post('/v1/auth/refresh', json={'refresh_token':first['refresh_token']})
     assert reuse.status_code == 401 and reuse.json()['error']['code'] == 'AUTH_REFRESH_REUSED'
     assert client.get('/v1/me', headers={'Authorization':'Bearer '+replacement['access_token']}).status_code == 401
     assert client.get('/v1/me', headers=second_headers).status_code == 401
-    assert client.get('/v1/me', headers=other_headers).status_code == 200
+    profile = client.get('/v1/me', headers=other_headers)
+    assert profile.status_code == 200
+    assert profile.headers['cache-control'] == 'no-store'
     with engine.connect() as connection:
         stored = connection.execute(text('SELECT refresh_token_hash FROM device_session')).scalars().all()
         assert all(len(value)==64 for value in stored)

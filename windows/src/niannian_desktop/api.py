@@ -243,7 +243,14 @@ class ApiClient:
     def backend_features(self) -> dict[str, bool]:
         """Inspect the running FastAPI server without modifying any data."""
         if self._feature_cache is None:
-            paths = self._request("GET", "/openapi.json", auth=False).get("paths", {})
+            try:
+                paths = self._request("GET", "/openapi.json", auth=False).get("paths", {})
+            except ApiError as exc:
+                if exc.status != 404:
+                    raise
+                # The gateway can hide the schema. Let the requested endpoint decide.
+                self._feature_cache = {}
+                return {}
             if not isinstance(paths, dict):
                 raise NetworkError("服务器没有返回有效接口清单。")
             self._feature_cache = {
@@ -258,7 +265,7 @@ class ApiClient:
     def _check_optional_api(self, path: str) -> None:
         feature = ("devices" if path.startswith("/v1/devices") else
                    "messages" if path.startswith(("/v1/messages", "/v1/message-deliveries")) else None)
-        if feature and not self.backend_features()[feature]:
+        if feature and self.backend_features().get(feature) is False:
             raise ClientError("当前服务器版本不支持设备或留言功能，请更新后端并运行数据库迁移。")
 
     def clear_session(self) -> None:

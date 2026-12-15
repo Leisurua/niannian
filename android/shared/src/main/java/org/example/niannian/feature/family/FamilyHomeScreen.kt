@@ -69,6 +69,10 @@ internal fun FamilyDesignHome(state: CompanionState, model: CompanionModel, mode
             sheet = ""
         }
     }
+    if (feature == HomeFeature.MESSAGES) {
+        HomeFeatureSheet(HomeFeature.MESSAGES, state, models, listOfNotNull(subject), false) { feature = null }
+        return
+    }
     Scaffold(containerColor = Paper, bottomBar = {
         HomeNavigation(familyTabs, familyIcons, tab, mapOf(2 to (unread + unreadMessages))) { next ->
             tab = next

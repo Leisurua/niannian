@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.platform.logging import correlation_id_context, is_safe_identifier, request_id_context
@@ -25,10 +26,10 @@ class RequestIdMiddleware:
 
         async def send_with_request_id(message: Message) -> None:
             if message["type"] == "http.response.start":
-                message["headers"] = [
-                    *message.get("headers", []),
-                    (b"x-request-id", request_id.encode("ascii")),
-                ]
+                response_headers = MutableHeaders(scope=message)
+                response_headers["X-Request-ID"] = request_id
+                if scope["path"].startswith("/v1/"):
+                    response_headers.setdefault("Cache-Control", "no-store")
             await send(message)
 
         try:

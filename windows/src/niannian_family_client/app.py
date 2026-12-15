@@ -247,7 +247,10 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
 
     def _reset_session_view(self):
         self.members_panel.reset()
+        self.username_var.set("")
         self.password_var.set("")
+        self.family_name_var.set("")
+        self.voice_panel.reset()
         self.families = []
         self.selected_family_id = None
         self._clear_message_view()
@@ -342,6 +345,10 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
             else:
                 self.members_panel.reset()
                 self.invite_text.delete("1.0", "end")
+                if self.selected_family_id:
+                    self.message_var.set("")
+                self.device_tree.delete(*self.device_tree.get_children())
+                self.binding_label.configure(text='本会话尚未绑定设备')
                 self.selected_family_id = None
                 client.binding = None
                 self._stop_polling()
@@ -382,6 +389,8 @@ class FamilyClientApp(DesktopLifecycle, tk.Tk):
         if fid != self.selected_family_id:
             self.members_panel.reset()
             self.invite_text.delete("1.0", "end")
+            if self.selected_family_id:
+                self.message_var.set("")
         self.selected_family_id = fid
         if self.client and self.client.binding and self.client.binding.get('family_id') != self.selected_family_id:
             self.client.binding = None

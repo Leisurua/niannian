@@ -1,15 +1,12 @@
 package org.example.niannian.feature.family
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -30,7 +27,7 @@ import java.time.ZonedDateTime
 
 internal enum class HomeFeature(val title: String) {
     VOICES("家人声音"), REMINDERS("生活提醒"), NOTIFICATIONS("家人通知"),
-    MESSAGES("家人留言"), COMPOSE_MESSAGE("发送真人留言"), REPORTS("本周陪伴周报")
+    MESSAGES("家人留言"), REPORTS("本周陪伴周报")
 }
 
 internal class HomeModels(
@@ -200,13 +197,10 @@ internal fun HomeFeatureSheet(feature: HomeFeature, state: CompanionState, model
     val unavailable = state.pendingWrite
     val authorization = state.permissions.toString() + state.selfPermissions.toString() + state.members.toString()
     val title = if (elder && feature == HomeFeature.VOICES) "管理我的声音" else feature.title
-    if (feature == HomeFeature.MESSAGES || feature == HomeFeature.COMPOSE_MESSAGE) {
-        Dialog(
-            onDismissRequest = onClose,
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-        ) {
+    if (feature == HomeFeature.MESSAGES) {
+        Surface(Modifier.fillMaxSize(), color = Paper) {
             BackHandler(onBack = onClose)
-            Column(Modifier.fillMaxSize().background(Paper).safeDrawingPadding()) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -242,7 +236,7 @@ internal fun HomeFeatureSheet(feature: HomeFeature, state: CompanionState, model
             HomeFeature.REPORTS -> WeeklyReportPanel(models.tools, family, subjects, elder, unavailable, authorization)
             HomeFeature.REMINDERS -> ReminderManagementPage(models.reminders, family, state.userId, state.userId,
                 enabled = !unavailable && !state.busy)
-            HomeFeature.MESSAGES, HomeFeature.COMPOSE_MESSAGE -> Unit
+            HomeFeature.MESSAGES -> Unit
             HomeFeature.NOTIFICATIONS -> models.notifications?.let {
                 NotificationPanel(it, family, state.userId, subjects, unavailable, authorization, elder, manageLifecycle = false)
             }

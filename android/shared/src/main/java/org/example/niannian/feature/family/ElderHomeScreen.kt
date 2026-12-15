@@ -106,6 +106,10 @@ internal fun ElderDesignHome(state: CompanionState, model: CompanionModel, model
     }
     val tabs = ElderTab.entries
     androidx.activity.compose.BackHandler(enabled = tab != ElderTab.TODAY) { select(ElderTab.TODAY) }
+    if (feature == HomeFeature.MESSAGES) {
+        HomeFeatureSheet(HomeFeature.MESSAGES, state, models, subjects, true) { feature = null }
+        return
+    }
     Scaffold(containerColor = Paper, bottomBar = {
         HomeNavigation(tabs.map { it.label }, elderIcons, tab.ordinal, mapOf(ElderTab.MINE.ordinal to unreadMessages)) { select(tabs[it]) }
     }) { insets ->

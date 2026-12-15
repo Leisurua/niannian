@@ -1,7 +1,7 @@
 import importlib
 import json
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -116,6 +116,24 @@ def test_network_task_captures_url_before_worker(client_modules, monkeypatch, me
     app._run = run
     getattr(app_type, method)(app)
     client_factory.assert_called_once_with("http://localhost:8000")
+
+
+def test_family_session_reset_clears_account_and_draft_fields():
+    from niannian_family_client.app import FamilyClientApp
+    from niannian_desktop.voices import FamilyVoices
+
+    app = Mock()
+    app.device_tree.get_children.return_value = ()
+    panel = FamilyVoices.__new__(FamilyVoices)
+    panel.audio = Mock()
+    panel.epoch = 0
+    panel.list = Mock()
+    panel.name = Mock()
+    panel.owner = MagicMock()
+    app.voice_panel = panel
+    FamilyClientApp._reset_session_view(app)
+    for field in (app.username_var, app.password_var, app.family_name_var, app.message_var, panel.name):
+        field.set.assert_called_once_with("")
 
 
 def test_family_send_captures_priority_before_worker(monkeypatch):

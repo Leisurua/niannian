@@ -127,6 +127,7 @@ class FamilyVoices(VoicePanel):
         self.sample = None
         if hasattr(self, 'list'):
             self.list.delete(0, 'end')
+            self.name.set('')
             self.profiles, self.members = [], []
             self.owner.set(''); self.owner['values'] = []
 
