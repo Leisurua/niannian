@@ -1,4 +1,5 @@
 import asyncio
+import json
 import threading
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -11,6 +12,8 @@ import pytest
 from sqlalchemy import text
 
 from app.main import app
+from app.ai.conversation import AIOrchestrator
+from app.integrations.openai_compatible import OpenAICompatibleLLM
 from app.modules.conversation import daily
 from app.modules.conversation import api as conversation_api
 from app.modules.reminder.service import tick
@@ -30,6 +33,58 @@ def ask(ws, cid, sequence, value, **context):
     assert response['in_reply_to'] == sequence
     assert ws.receive_json()['payload']['state'] == 'IDLE'
     return response['payload']
+
+
+def test_private_remember_request_does_not_call_model_or_enter_history(system, monkeypatch):
+    client, _, _, _ = system
+    home = household(client)
+    cid = start(client, home)
+    seen = []
+
+    async def capture(**kwargs):
+        seen.append(kwargs)
+        raise AssertionError('memory confirmation should stay local')
+
+    monkeypatch.setattr(conversation_api, 'generate_turn', capture)
+    with client.websocket_connect('/v1/ws/conversations/' + cid, headers=home[4]) as ws:
+        handshake(ws, cid)
+        ws.send_json(ws_frame(cid, 'text.input', 2, {'text': '我喜欢下雨天听戏，帮我记住'}))
+        assert '没有保存或分享' in ws.receive_json()['payload']['text']
+        assert ws.receive_json()['payload']['state'] == 'IDLE'
+        assert not seen
+
+
+def test_model_selected_reads_are_local_refreshable_and_never_sent_back(system, monkeypatch):
+    client, engine, _, _ = system
+    home = household(client)
+    seen = []
+
+    def respond(request):
+        seen.append(json.loads(json.loads(request.content)['messages'][1]['content']))
+        queries = ['DATE', 'WEATHER', 'REMINDERS'] if len(seen) == 1 else []
+        content = json.dumps(dict(reply='模型占位', memory_refs=[], daily_queries=queries))
+        return httpx.Response(200, json={'choices': [{'finish_reason': 'stop', 'message': {'content': content}}]})
+
+    llm = OpenAICompatibleLLM(base_url='https://example.invalid', model='fixture', api_key='fixture',
+                             transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(app.state, 'conversation_orchestrator', AIOrchestrator(llm=llm), raising=False)
+    cid = start(client, home)
+    with client.websocket_connect('/v1/ws/conversations/' + cid, headers=home[4]) as ws:
+        handshake(ws, cid)
+        answer = ask(ws, cid, 2, '几点了，出门用带伞吗，今天还有什么事没做？', timezone='UTC')
+        assert answer['source_labels'] == ['服务端时间', '查询提示', '本人提醒记录']
+        assert '选择城市' in answer['text'] and '模型占位' not in answer['text']
+        assert post(client, '/v1/reminders', home[2], reminder_body(home, title='虚构私有安排',
+            schedule_time_local='00:00:00', start_date=utcnow().date().isoformat())).status_code == 201
+        ws.send_json(ws_frame(cid, 'repeat', 3))
+        assert ws.receive_json()['payload']['state'] == 'THINKING'
+        assert '虚构私有安排' in ws.receive_json()['payload']['text']
+        assert ws.receive_json()['payload']['state'] == 'IDLE'
+        assert len(seen) == 1
+        ask(ws, cid, 4, '你好')
+        assert len(seen) == 2 and seen[1]['recent_turns'] == []
+    with engine.connect() as connection:
+        assert connection.execute(text('SELECT count(*) FROM reminder_execution')).scalar() == 0
 
 
 def test_voice_reminder_feedback_and_worker_use_same_persistent_execution(system):

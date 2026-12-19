@@ -19,10 +19,17 @@ TOPICS = (
 )
 LEGACY_TOPICS = ('这次交流询问了天气或日程；Mock 不提供真实天气或执行结果。',)
 SOURCE = '本次会话回顾'
+PREVIOUS_SOURCE = '上次会话回顾'
 
 
-def is_request(text):
-    return text.strip(' \t\r\n。？?！!') in ('刚才聊了什么', '我们刚才聊了什么', '刚刚聊了什么', '回顾本次会话', '回顾一下刚才聊的内容')
+def request_source(text):
+    query = text.strip(' \t\r\n。？?！!').removeprefix('念念').lstrip('，, ')
+    if query in ('刚才聊了什么', '我们刚才聊了什么', '刚刚聊了什么', '回顾本次会话', '回顾一下刚才聊的内容'):
+        return SOURCE
+    if query in ('上次聊了什么', '上次聊了啥', '我们上次聊了什么', '上次我们聊了什么', '上次聊到哪了',
+                 '上次聊到哪儿了', '我们上次聊到哪儿了', '接着上次聊', '继续上次的话题', '接着上次的话题聊吧'):
+        return PREVIOUS_SOURCE
+    return None
 
 
 def topic_for(text):
@@ -109,7 +116,19 @@ async def readable(db, row):
     return controlled_text(row.summary_text) if row.summary_status == 'READY' else None
 
 
-async def current_reply(db, row):
+async def reply(db, row, source):
+    if source == PREVIOUS_SOURCE:
+        # Choose the preceding session before checking availability. An expired
+        # or deleted summary must not silently reveal an older conversation.
+        previous = await db.scalar(select(Conversation).where(
+            Conversation.family_id == row.family_id, Conversation.owner_user_id == row.owner_user_id,
+            Conversation.id != row.id, Conversation.ended_at <= row.started_at,
+        ).order_by(Conversation.ended_at.desc(), Conversation.id.desc()).limit(1))
+        if previous and previous.status in ('COMPLETED', 'INTERRUPTED'):
+            content = await readable(db, previous)
+            if content:
+                return content.replace('这次交流', '上次我们').replace('\n', '') + '您想从哪儿接着聊？'
+        return '上次聊天还没有可用的回顾。您可以提醒我一句，我们接着聊。'
     if not await eligible(db, row):
         await invalidate(db, row)
         return '当前没有可用的会话回顾。请在家庭与授权设置中检查本人回顾授权。'

@@ -50,7 +50,7 @@ import org.example.niannian.ui.*
 
 private val chatStarters = listOf(
     "今天有什么安排？",
-    "给我讲个小故事",
+    "上次聊了什么？",
     "陌生电话要验证码怎么办",
     "帮我查查天气",
 )
@@ -106,7 +106,7 @@ internal fun ElderChatScreen(
     }
 
     var voiceInvoker by remember { mutableStateOf<(() -> Unit)?>(null) }
-    if (aiActive && model != null) {
+    if (aiActive) {
         val voice = rememberConversationVoiceInput(model, family, user, endOnDispose = true)
         DisposableEffect(voice) {
             voiceInvoker = voice
@@ -120,9 +120,9 @@ internal fun ElderChatScreen(
             model.bind(family, user)
             model.start()
         }
-        LaunchedEffect(ready, working, prompt) {
+        LaunchedEffect(canSend, foreground, prompt) {
             val text = prompt
-            if (ready && !working && text.isNotBlank() && model.input(text)) prompt = ""
+            if (foreground && canSend && text.isNotBlank() && model.input(text)) prompt = ""
         }
         LaunchedEffect(ready, state.voiceAllowed, startWithVoice) {
             if (ready && startWithVoice) {
@@ -446,7 +446,8 @@ internal fun ElderChatScreen(
                             .padding(horizontal = 20.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        chatStarters.forEach { chip ->
+                        val starters = if (state.llmMode == "real") chatStarters + "给我讲个小故事" else chatStarters
+                        starters.forEach { chip ->
                             Box(
                                 Modifier
                                     .clip(CircleShape)
@@ -524,11 +525,11 @@ internal fun ElderChatScreen(
                         }
 
                         // Primary circular Send / Mic action button
-                        val hasDraft = draft.isNotBlank()
+                        // Keep stop/finish reachable even if the user has started typing.
+                        val sendDraft = draft.isNotBlank() && !state.recording && !working
                         val actionTint by animateColorAsState(
                             when {
                                 state.recording -> palette.accent
-                                hasDraft -> palette.buttonBg
                                 else -> palette.buttonBg
                             },
                             tween(160),
@@ -541,11 +542,12 @@ internal fun ElderChatScreen(
                                 .clip(CircleShape)
                                 .background(actionTint)
                                 .clickable(role = Role.Button) {
-                                    if (hasDraft) submitDraft() else handleOrbOrMicTap()
+                                    if (sendDraft) submitDraft() else handleOrbOrMicTap()
                                 }
                                 .semantics {
                                     contentDescription = when {
-                                        hasDraft -> "发送"
+                                        sendDraft -> "发送"
+                                        !ready -> "重新连接"
                                         state.recording -> "说完了"
                                         working -> "停止"
                                         else -> "说话"
@@ -555,7 +557,7 @@ internal fun ElderChatScreen(
                         ) {
                             Icon(
                                 when {
-                                    hasDraft -> NianNianIcons.Send
+                                    sendDraft -> NianNianIcons.Send
                                     state.recording -> NianNianIcons.StopSquare
                                     working -> NianNianIcons.Close
                                     else -> NianNianIcons.Mic

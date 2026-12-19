@@ -1,3 +1,4 @@
+import asyncio
 import re
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
@@ -9,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.modules.reminder import service as reminders
 from app.modules.audit import service as audit
+from app.modules.memory.service import draft_request
 from app.modules.reminder.models import Reminder, ReminderExecution
 from app.modules.reminder.schedule import occurrences, next_occurrence
 from app.modules.reminder.schemas import ReminderFeedback
@@ -37,6 +39,7 @@ class Answer:
     choices: tuple[Choice, ...] = ()
     sources: tuple[str, ...] = ('查询提示',)
     reminders_changed: bool = False
+    parts: tuple['Answer', ...] = ()
 
 
 def normalized(text):
@@ -52,7 +55,7 @@ def feedback_command(text):
     done = re.fullmatch(r'(.*?)(?:已经|已)?(?:完成了?|做完了?|办完了?)', value)
     if done:
         return 'DONE', done[1], None
-    if value in ('吃过药了', '吃药了', '药吃过了', '药吃了'):
+    if re.fullmatch(r'(?:已经|已)?吃[过完]?药了|药(?:已经|已)?吃[过完]?了', value):
         return 'DONE', '药', None
     if value in ('喝过水了', '喝水了', '水喝了'):
         return 'DONE', '水', None
@@ -79,22 +82,35 @@ def feedback_command(text):
     return None
 
 
-def intent(text):
-    if evaluate(text).kind in ('SCAM_RISK', 'EMERGENCY'):
+def intent(text, context=()):
+    if evaluate(text).message or draft_request(text) is not None:
         return None
     value = normalized(text)
-    if feedback_command(text):
+    command = feedback_command(text)
+    if command:
+        # A completed activity is not necessarily feedback on a reminder.
+        if (command[0] == 'DONE' and command[1] not in ('', '药', '水', '这个', '这条', '这件事')
+                and '提醒' not in command[1] and not re.fullmatch(r'第?[一二三四五六七八1-8][项个条]', command[1])
+                and not any(select_choice(command, (choice,)) for choice in context)):
+            return None
         return 'FEEDBACK'
     if any(word in value for word in ('完成', '做完', '稍后处理', '稍后提醒', '分钟后再提醒', '吃药了', '喝水了')):
         return 'FEEDBACK_CLARIFY'
     if '跳过' in value and ('提醒' in value or re.search(r'第[一二三四五六七八1-8][项个条]', value)):
         return 'FEEDBACK_CLARIFY'
-    if any(word in value for word in ('天气', '下雨', '会冷', '气温', '温度', '带伞')):
-        return 'WEATHER' if not any(word in value for word in ('明天', '后天', '昨天', '下周')) else 'UNSUPPORTED'
-    if any(word in value for word in ('安排', '提醒', '日程', '计划', '要做什么', '有什么事')):
-        return 'REMINDERS' if not any(word in value for word in ('明天', '后天', '昨天', '下周')) else 'UNSUPPORTED'
-    if any(word in value for word in ('几月几', '几号', '星期几', '周几', '日期', '几点', '什么日子')):
-        return 'DATE' if not any(word in value for word in ('明天', '后天', '昨天', '下周')) else 'UNSUPPORTED'
+    # Only direct requests bypass conversation. Mentions in a story stay in chat.
+    query = re.sub(r'^(?:念念)?(?:请问|请|我想知道)?(?:帮我)?(?:查一下|查查|看看|告诉我)?', '', value)
+    query = query.rstrip('吗呢啊呀?？')
+    unsupported = query.startswith(('明天', '后天', '昨天', '下周'))
+    query = re.sub(r'^(?:今天|今日|现在|明天|后天|昨天|下周)的?', '', query)
+    if re.fullmatch(r'(?:天气|气温|温度)(?:预报|怎么样|怎样|如何|多少度?|几度|好不好|好)?'
+                    r'|(?:出门)?(?:会不会|会|要不要|要|需不需要|需要|用不用)?(?:下雨|冷|带伞|穿外套)', query):
+        return 'UNSUPPORTED' if unsupported else 'WEATHER'
+    if re.fullmatch(r'(?:我|我的)?(?:还)?(?:有没有|有|有哪些|有什么|有啥)?'
+                    r'(?:安排|提醒|日程|计划|要做什么|什么事|事|事情)', query):
+        return 'UNSUPPORTED' if unsupported else 'REMINDERS'
+    if re.fullmatch(r'(?:是)?(?:几月几[号日]|几号|星期几|周几|日期|几点(?:钟|了)?|什么日子)', query):
+        return 'UNSUPPORTED' if unsupported else 'DATE'
     return None
 
 
@@ -175,9 +191,26 @@ def select_choice(command, context):
 
 
 async def prepare_answer(db, actor, conversation, text, payload, weather, context=(), *, now=None):
-    kind = intent(text)
+    kind = intent(text, context)
     if kind is None:
         return None
+    return await prepare_kind(kind, payload, weather, context, now=now)
+
+
+async def prepare_reads(queries, payload, weather):
+    parts = []
+    for kind in queries:
+        if kind not in ('DATE', 'WEATHER', 'REMINDERS'):
+            raise ValueError('Unsupported daily query')
+        try:
+            async with asyncio.timeout(5):
+                parts.append(await prepare_kind(kind, payload, weather))
+        except TimeoutError:
+            parts.append(Answer('WEATHER', '天气查询超时，请稍后再问。'))
+    return Answer('READS', '', parts=tuple(parts))
+
+
+async def prepare_kind(kind, payload, weather, context=(), *, now=None):
     now = now or utcnow()
     zone = ZoneInfo(payload.get('timezone', 'Asia/Shanghai'))
     if kind == 'DATE':
@@ -205,6 +238,12 @@ async def prepare_answer(db, actor, conversation, text, payload, weather, contex
 
 async def publish(db, actor, conversation, prepared, text, payload, settings, request_id, *, now=None):
     now = now or utcnow()
+    if prepared.kind == 'READS':
+        parts = tuple([await publish(db, actor, conversation, part, text, payload, settings, request_id, now=now)
+                       for part in prepared.parts])
+        return Answer('READS', ''.join(part.text for part in parts),
+            tuple(choice for part in parts for choice in part.choices),
+            tuple(label for part in parts for label in part.sources), parts=parts)
     zone = ZoneInfo(payload.get('timezone', 'Asia/Shanghai'))
     if prepared.kind == 'DATE':
         return Answer('DATE', date_text(now, zone), sources=prepared.sources)

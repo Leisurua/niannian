@@ -369,7 +369,10 @@ private fun WelcomePage(
             var error by remember { mutableStateOf("") }
             Field(address, { address = it; error = "" }, "服务地址")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SoftButton("本机连接", Modifier.weight(1f)) { address = "http://127.0.0.1:8000"; error = "" }
+                SoftButton("本机连接", Modifier.weight(1f)) {
+                    address = org.example.niannian.data.ConnectionPolicy.usbOrigin(model.accountRepository.defaultOrigin)
+                    error = ""
+                }
                 SoftButton("局域网地址", Modifier.weight(1f)) {
                     address = address.takeIf { it.startsWith("http://192.168.") || it.startsWith("http://10.") }
                         ?: "http://192.168.1.20:8000"

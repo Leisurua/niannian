@@ -19,6 +19,10 @@ def choice(title='喝水提醒', status='PENDING'):
 
 @pytest.mark.parametrize('text,kind', [
     ('今天有什么安排', 'REMINDERS'), ('今天还有什么提醒', 'REMINDERS'),
+    ('今天天气真好，我有点想女儿了', None), ('我计划去看看孙子', None), ('女儿说她几点到家', None),
+    ('我今天的画已经完成了', None), ('请把这段记忆交给家人确认，我喜欢下雨天听戏', None),
+    ('我喜欢下雨天听戏，帮我记住', None), ('我喜欢下雨天听戏，交给家人确认', None),
+    ('今天出门要不要穿外套', 'WEATHER'), ('我已经吃过药了', 'FEEDBACK'), ('我吃完药了', 'FEEDBACK'),
     ('今天会下雨吗', 'WEATHER'), ('需要带伞吗', 'WEATHER'), ('今天几号', 'DATE'), ('现在几点', 'DATE'),
     ('第一项完成了', 'FEEDBACK'), ('稍后处理', 'FEEDBACK'), ('十分钟后再提醒我', 'FEEDBACK'),
     ('第一项暂时跳过', 'FEEDBACK'), ('请帮我跳过第一项', 'FEEDBACK'),
@@ -44,6 +48,10 @@ def test_dates_use_server_clock_in_requested_timezone_at_midnight():
 
 def test_feedback_requires_an_unambiguous_choice_and_explicit_minutes():
     first, second = choice(), choice('吃药提醒')
+    assert daily.intent('散步完成了', (choice('散步提醒'),)) == 'FEEDBACK'
+    assert daily.intent('散步完成了', (first, second)) is None
+    assert daily.select_choice(daily.feedback_command('我已经吃过药了'), (first, second)) == second
+    assert daily.feedback_command('我已经吃过药了吗') is None
     assert daily.select_choice(daily.feedback_command('完成了'), ()) is None
     assert daily.select_choice(daily.feedback_command('完成了'), (first, second)) is None
     assert daily.select_choice(daily.feedback_command('完成了'), (first,)) == first

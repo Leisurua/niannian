@@ -13,6 +13,7 @@ from sqlalchemy import text
 from app.ai.conversation import TurnResult, configured_orchestrator, UNKNOWN, UNAVAILABLE
 from app.integrations.contracts import AvatarState
 from app.modules.memory import rag
+from app.modules.memory.service import draft_from_turn, draft_request
 from app.modules.audit import service as audit
 from app.modules.auth.service import authenticate
 from app.modules.auth.schemas import Input
@@ -45,21 +46,26 @@ class DailyTurn(TurnResult):
 
 
 async def generate_turn(factory, bearer, settings, orchestrator, conversation_id, text_input, request_id, history=(),
-                        query_payload=None, weather=None, reminder_context=()):
+                        query_payload=None, weather=None, reminder_context=(), replay_reads=()):
     async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
         return await _prepare_turn(factory, bearer, settings, orchestrator, conversation_id, text_input,
-            request_id, history, query_payload, weather, reminder_context)
+            request_id, history, query_payload, weather, reminder_context, replay_reads)
 
 
 async def _prepare_turn(factory, bearer, settings, orchestrator, conversation_id, text_input, request_id, history,
-                        query_payload, weather, reminder_context):
+                        query_payload, weather, reminder_context, replay_reads=()):
     async with factory() as db:
         # Authentication failures must never fall through into an external LLM call.
         actor = await authenticate(db, bearer[7:], settings)
         row = await service.access(db, actor, conversation_id, owner_only=True, active=True)
         if text_input.strip() and len(text_input) <= 2000 and evaluate(text_input).message:
             return await orchestrator.handle(request_id=request_id, conversation_id=conversation_id, text=text_input)
-        if daily.intent(text_input):
+        if replay_reads:
+            await db.commit()
+            answer = await daily.prepare_reads(replay_reads, query_payload or {}, weather or WeatherService())
+            return DailyTurn('', AvatarState.IDLE, None, dict(request_id=request_id, conversation_id=str(conversation_id),
+                provider='daily-data', model='deterministic', result_status='SUCCEEDED', query_kind='READS'), answer=answer)
+        if daily.intent(text_input, reminder_context):
             await db.commit()
             try:
                 async with asyncio.timeout(18):
@@ -73,10 +79,14 @@ async def _prepare_turn(factory, bearer, settings, orchestrator, conversation_id
         history_records = tuple(record for _, records in history for record in records)
         if not await rag.revalidate(db, actor, history_records):
             history, history_records = (), ()
-        try:
-            records = await rag.retrieve(db, actor, row.family_id, row.owner_user_id, text_input, request_id)
-        except Exception:
-            records = ()
+        records = ()
+        retrieval_started = time.monotonic()
+        if text_input.strip(' \t\r\n，,。！!') not in ('你好', '您好', '念念你好', '早上好', '下午好', '晚上好', '谢谢', '谢谢你'):
+            try:
+                records = await rag.retrieve(db, actor, row.family_id, row.owner_user_id, text_input, request_id)
+            except Exception:
+                records = ()
+        retrieval_ms = int((time.monotonic() - retrieval_started) * 1000)
         if getattr(orchestrator.llm, 'provider', settings.llm_provider) != 'mock':
             from app.modules.account.service import note_possible_copy, llm_copy_provider
             await note_possible_copy(db, actor.user_id, llm_copy_provider(settings))
@@ -98,9 +108,14 @@ async def _prepare_turn(factory, bearer, settings, orchestrator, conversation_id
     else:
         result = await orchestrator.handle(request_id=request_id, conversation_id=conversation_id, text=text_input,
             memory_records=records, recent_turns=[turn for turn, _ in history])
+    result.trace['retrieval_ms'] = retrieval_ms
     if result.avatar_state == AvatarState.WARNING:
         return result
     dependencies = {(r.id, r.version): r for r in (*result.memory_records, *history_records)}
+    if result.daily_queries and draft_request(text_input) is None:
+        answer = await daily.prepare_reads(result.daily_queries, query_payload or {}, weather or WeatherService())
+        return DailyTurn('', AvatarState.IDLE, None, {**result.trace, 'query_kind': 'READS', 'signal_candidate_count': 0},
+            memory_records=tuple(dependencies.values()), signal_mode=result.signal_mode, answer=answer)
     return replace(result, memory_records=tuple(dependencies.values()))
 
 
@@ -370,10 +385,19 @@ async def socket(websocket: WebSocket, conversation_id: UUID):
                                 row.backend_state = 'IDLE'
                                 outgoing = [service.event(row, 'assistant.text', {'text': last_reply, 'source_labels': last_source_labels}),
                                     service.event(row, 'assistant.state', {'state': 'IDLE'})]
-                            elif not invitation_response and recap.is_request(message.payload['text']):
-                                last_reply, last_records = await recap.current_reply(db, row), ()
+                            elif (not invitation_response and draft_request(message.payload['text']) == ''
+                                  and not evaluate(message.payload['text']).message):
+                                last_reply = ('这次没有保存或分享。愿意让家人核对吗？如果愿意，请再说一句自己的往事或偏好，'
+                                    '最后加上“交给家人确认”。健康、用药和敏感信息请不要在这里提交。')
+                                last_records, last_daily, last_query = (), None, None
+                                last_source_labels = ['家庭记忆']
+                                row.backend_state = 'IDLE'
+                                outgoing = [service.event(row, 'assistant.text', {'text': last_reply, 'source_labels': last_source_labels}),
+                                    service.event(row, 'assistant.state', {'state': 'IDLE'})]
+                            elif not invitation_response and (source := recap.request_source(message.payload['text'])):
+                                last_reply, last_records = await recap.reply(db, row, source), ()
                                 last_daily = last_query = None
-                                last_source_labels = [recap.SOURCE]
+                                last_source_labels = [source]
                                 row.backend_state = 'IDLE'
                                 outgoing = [service.event(row, 'assistant.text', {'text': last_reply, 'source_labels': last_source_labels}),
                                     service.event(row, 'assistant.state', {'state': 'IDLE'})]
@@ -400,7 +424,7 @@ async def socket(websocket: WebSocket, conversation_id: UUID):
                             speech.speed = message.payload.get('speech_rate', 0.8 if message.type == 'slow_down' else 1.0)
                             if turn_task or last_reply is None:
                                 outgoing = [service.event(row, 'error', {'code': 'PROVIDER_TEMPORARILY_UNAVAILABLE', 'retryable': False})]
-                            elif last_daily and last_daily.kind in ('DATE', 'WEATHER', 'REMINDERS'):
+                            elif last_daily and last_daily.kind in ('DATE', 'WEATHER', 'REMINDERS', 'READS'):
                                 pending_sequence = message.sequence
                                 pending_query_payload = last_query
                                 pending_signal_input = None
@@ -408,13 +432,14 @@ async def socket(websocket: WebSocket, conversation_id: UUID):
                                 outgoing = [service.event(row, 'assistant.state', {'state': 'THINKING'})]
                                 turn_task = asyncio.create_task(generate_turn(factory, bearer, settings, orchestrator,
                                     conversation_id, last_query['text'], f'repeat-{message.sequence}', (), last_query,
-                                    getattr(websocket.app.state, 'weather_service', None), reminder_context))
+                                    getattr(websocket.app.state, 'weather_service', None), reminder_context,
+                                    replay_reads=tuple(part.kind for part in last_daily.parts)))
                             else:
                                 if not await rag.revalidate(db, actor, last_records):
                                     last_reply, last_records = UNKNOWN, ()
                                     last_source_labels = source_labels
-                                if last_source_labels == [recap.SOURCE]:
-                                    last_reply = await recap.current_reply(db, row)
+                                if last_source_labels in ([recap.SOURCE], [recap.PREVIOUS_SOURCE]):
+                                    last_reply = await recap.reply(db, row, last_source_labels[0])
                                 if last_daily and last_daily.choices:
                                     current_choices = await daily.today_choices(db, actor, row,
                                         ZoneInfo(last_query.get('timezone', 'Asia/Shanghai')), utcnow())
@@ -440,24 +465,27 @@ async def socket(websocket: WebSocket, conversation_id: UUID):
                         result_start = len(outgoing)
                         result = turn_task.result()
                         turn_task = None
-                        if isinstance(result, DailyTurn):
+                        valid_context = await rag.revalidate(db, actor, result.memory_records)
+                        if isinstance(result, DailyTurn) and valid_context:
                             published = await daily.publish(db, actor, row, result.answer, pending_query_payload['text'],
                                 pending_query_payload, settings, result.trace['request_id'])
                             result = replace(result, assistant_text=published.text, answer=published)
-                            reminder_context = published.choices if published.kind in ('REMINDERS', 'FEEDBACK') else reminder_context
+                            if (published.kind in ('REMINDERS', 'FEEDBACK')
+                                    or any(part.kind == 'REMINDERS' for part in published.parts)):
+                                reminder_context = published.choices
                             last_daily, last_query = published, pending_query_payload
                             last_source_labels = list(published.sources)
                         else:
                             last_daily = last_query = None
                             last_source_labels = source_labels
-                        if not await rag.revalidate(db, actor, result.memory_records):
+                        if not valid_context:
                             last_reply, last_records = UNKNOWN, ()
                             history.clear()
                         else:
                             last_reply, last_records = result.assistant_text, result.memory_records
                             if last_records and not isinstance(result, DailyTurn) and result.trace.get('result_status') != 'FAILED':
                                 last_source_labels = [*source_labels, '获准家庭记忆']
-                            if (pending_signal_input and not isinstance(result, DailyTurn)
+                            if (pending_signal_input and draft_request(pending_signal_input[0]) is None and not isinstance(result, DailyTurn)
                                     and result.avatar_state != AvatarState.WARNING and result.trace.get('result_status') != 'FAILED'):
                                 history.append((dict(user=pending_signal_input[0], assistant=last_reply), last_records))
                                 history = history[-6:]
@@ -475,8 +503,7 @@ async def socket(websocket: WebSocket, conversation_id: UUID):
                         if pending_signal_input and result.trace.get('result_status') != 'FAILED':
                             memory_text, turn_id = pending_signal_input[:2]
                             if (result.avatar_state != AvatarState.WARNING and last_reply == result.assistant_text
-                                    and memory_text.lstrip().startswith('请把这段记忆交给家人确认')):
-                                from app.modules.memory.service import draft_from_turn
+                                    and draft_request(memory_text)):
                                 saved = result.signal_mode == 'SEMANTIC' and await draft_from_turn(
                                     db, actor, row, memory_text, turn_id, result.signal_candidates, settings)
                                 last_reply = ('已保存为待确认的家庭记忆，请家人核对。' if saved else
@@ -509,7 +536,7 @@ async def socket(websocket: WebSocket, conversation_id: UUID):
                         if item['type'] == 'assistant.text' and item['payload'].get('speech_mode') != 'none':
                             await speech.begin(db, actor, row, item, last_records or (),
                                 identity=raw is not None and message.type == 'session.start',
-                                device_only=item['payload'].get('source_labels') == [recap.SOURCE])
+                                device_only=item['payload'].get('source_labels') in ([recap.SOURCE], [recap.PREVIOUS_SOURCE]))
                     outgoing += await speech.drain(db, actor, row)
                     if permission_event:
                         outgoing.insert(0, permission_event)

@@ -93,7 +93,11 @@ class AvatarModel(private val gateway: PortraitGateway, private val store: Avata
             current.value = current.value.copy(grantId = grant.id, validUntil = until, pack = pack,
                 packChecksum = if (pack == null) "" else checksum,
                 storageRevision = store.revision.value,
-                message = if (pack == null) "您也可以从这台设备选择形象文件。" else current.value.message)
+                message = when {
+                    pack == null -> "您也可以从这台设备选择形象文件。"
+                    current.value.pack == null -> "已核对授权，正在使用本机自定义形象。"
+                    else -> current.value.message
+                })
             expiry = tasks.launch {
                 delay(Duration.between(Instant.now(), until).toMillis().coerceAtLeast(0))
                 if (generation == stamp) {

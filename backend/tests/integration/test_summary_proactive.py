@@ -115,6 +115,37 @@ def test_current_recap_and_repeat_use_only_authorized_topics(system, monkeypatch
     assert generated == [utterance]
 
 
+@pytest.mark.parametrize('change', ['revoke', 'expire'])
+def test_previous_recap_rechecks_last_session_without_falling_back(system, change):
+    client, engine, factory, _ = system
+    home = household(client)
+    consent_id = self_grant(client, home)
+    converse(client, home, '你是谁')
+    previous = converse(client, home, '今天想种花，synthetic-private-recap')
+    drain(factory)
+    cid = start(client, home)
+    with client.websocket_connect('/v1/ws/conversations/' + cid, headers=home[4]) as ws:
+        handshake(ws, cid)
+
+        def ask(sequence, query=None):
+            ws.send_json(ws_frame(cid, 'text.input' if query else 'repeat', sequence, {'text': query} if query else {}))
+            event = ws.receive_json()
+            assert event['type'] == 'assistant.text'
+            assert event['payload']['source_labels'] == [summary.PREVIOUS_SOURCE]
+            assert ws.receive_json()['payload']['state'] == 'IDLE'
+            return event['payload']['text']
+
+        answer = ask(2, '念念，我们上次聊了什么？')
+        assert '日常生活' in answer and 'synthetic-private-recap' not in answer
+        assert ask(3, '接着上次聊') == answer
+        if change == 'revoke':
+            assert post(client, '/v1/consents/' + consent_id + '/revoke', home[4]).status_code == 201
+        else:
+            with engine.begin() as conn:
+                conn.execute(text('UPDATE conversation SET summary_retention_until=now() WHERE id=:id'), {'id': previous})
+        assert '没有可用的回顾' in ask(4)
+
+
 def test_standing_grant_two_sessions_reason_audit_and_revoke(system):
     client, engine, factory, _ = system
     home = household(client)

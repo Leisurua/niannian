@@ -45,7 +45,10 @@ def test_mock_unknown_repeat_slow_down_end_and_no_transcript(system):
         assert record[0]['trace']['provider'] == 'mock'
 
 
-def test_interrupt_keeps_completed_answer_for_spoken_replay_but_not_cancelled_turn(system):
+def test_interrupt_keeps_completed_answer_for_spoken_replay_but_not_cancelled_turn(system, monkeypatch):
+    from unittest.mock import AsyncMock
+    retrieve = AsyncMock(return_value=())
+    monkeypatch.setattr(api.rag, 'retrieve', retrieve)
     client, _, _, _ = system
     home = household(client)
     cid = start(client, home)
@@ -55,6 +58,7 @@ def test_interrupt_keeps_completed_answer_for_spoken_replay_but_not_cancelled_tu
         ws.send_json(ws_frame(cid, 'text.input', 2, {'text': '你好'}))
         assert ws.receive_json()['payload']['state'] == 'THINKING'
         assert ws.receive_json()['payload']['text'] == CHAT
+        retrieve.assert_not_awaited()
         ws.receive_json()
         # Device ASR starts by interrupting local speech and any pending server turn.
         ws.send_json(ws_frame(cid, 'interrupt', 3))

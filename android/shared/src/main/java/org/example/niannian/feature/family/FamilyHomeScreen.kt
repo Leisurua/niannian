@@ -195,7 +195,7 @@ internal fun FamilyDesignHome(state: CompanionState, model: CompanionModel, mode
                                 ) {
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(
-                                            "家庭加密留言 · 自动已读回执",
+                                            "家庭留言 · 自动已读回执",
                                             color = Color.White.copy(alpha = 0.55f),
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Medium,

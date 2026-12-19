@@ -153,18 +153,36 @@ async def create(db, actor, body, key, settings, request_id):
     return await view(db, row)
 
 
-async def draft_from_turn(db, actor, conversation, text, request_id, candidates, settings):
-    """Save only an explicitly requested, grounded draft for an authorized reviewer."""
-    from app.ai.signal_candidates import revalidate_semantic
-    match = re.fullmatch(r'\s*请把这段记忆交给家人确认\s*[:：，,]?\s*(.+)', text)
-    if not match:
-        return False
-    content = match[1].strip()
+_SHARE = r'(?:请)?(?:帮我)?(?:把这段记忆)?(?:交给|给|让)家人(?:确认|核对)(?:一下)?'
+
+
+def draft_request(text):
+    """None for chat, empty for unconfirmed/unsafe requests, otherwise the exact statement."""
+    value = text.strip()
+    prefix = re.fullmatch(_SHARE + r'\s*[:：，,]?\s*(.*)', value)
+    suffix = re.fullmatch(r'(.+?)[，,。\s]+(?:请)?(?:帮我记住[，,\s]*)?' + _SHARE + r'[。！!]*', value)
+    if not (prefix or suffix):
+        if re.search(r'(?:帮我记住|帮我记下来)[。！!？?]*$|^(?:请)?帮我记(?:住|下来)', value):
+            return ''
+        return None
+    content = (prefix or suffix)[1].strip()
+    if re.search(r'[？?“”「」『』‘’"；;]|如果|假如|假设|不要|不想|不必|不用|别|不准|不能|吗|能否|是否|算了|取消|说|转述|家人确认|家人核对|请把这段记忆', content):
+        return ''
     normalized = ''.join(char for char in unicodedata.normalize('NFKC', content)
         if not char.isspace() and unicodedata.category(char) != 'Cf')
     # Remove only the matched occupation/place phrase from the screening copy.
     # The rest of the statement must still pass, e.g. "医院工作时每天吃药".
-    if _HEALTH_DRAFT.search(_ORDINARY_MEDICAL_CONTEXT.sub('', normalized)):
+    if (_HEALTH_DRAFT.search(_ORDINARY_MEDICAL_CONTEXT.sub('', normalized))
+            or re.search(r'\d{5,}|https?://|密码|验证码|银行卡|身份证|账号|电话号码|手机号码|药量|病历|诊断|转账|存款|余额', normalized, re.I)):
+        return ''
+    return content
+
+
+async def draft_from_turn(db, actor, conversation, text, request_id, candidates, settings):
+    """Save only an explicitly requested, grounded draft for an authorized reviewer."""
+    from app.ai.signal_candidates import revalidate_semantic
+    content = draft_request(text)
+    if not content:
         return False
     titles = {'LIFE_STORY': ('EVENT', '交流中的往事'), 'PREFERENCE_OR_TABOO': ('PREFERENCE', '交流中的偏好'),
               'PHOTO_BACKGROUND': ('EVENT', '交流中的照片背景')}
@@ -172,7 +190,7 @@ async def draft_from_turn(db, actor, conversation, text, request_id, candidates,
         message_id=uuid5(conversation.id, request_id), current_text=text)
     selected = next((c for c in candidates if c.trigger_category in titles
         and c.attributes['semantic_evidence'].strip('。！! ') == content.strip('。！! ')), None)
-    if not selected or re.search(r'\d{5,}|https?://|密码|验证码|银行卡|身份证|账号|电话号码|手机号码|药量|病历|诊断', content):
+    if not selected:
         return False
     fid, subject = conversation.family_id, actor.user_id
     try:

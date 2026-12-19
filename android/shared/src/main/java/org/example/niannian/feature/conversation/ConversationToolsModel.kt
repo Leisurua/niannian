@@ -200,17 +200,20 @@ class ConversationToolsModel(private val gateway: ConversationToolsGateway, priv
     private val current = MutableStateFlow(ConversationToolsState())
     val state = current.asStateFlow()
     private var generation = 0
+    private var summaryPending = false
     private var job: Job? = null
     private var expiry: Job? = null
     private val tasks get() = scope ?: viewModelScope
-    fun clear() { generation++; job?.cancel(); expiry?.cancel(); current.value = ConversationToolsState() }
+    fun clear() { generation++; summaryPending = false; job?.cancel(); expiry?.cancel(); current.value = ConversationToolsState() }
     fun bind(family: String, owner: String) {
         if (current.value.family == family && current.value.owner == owner) return
         clear(); current.value = ConversationToolsState(family = family, owner = owner)
     }
     private fun path() = "/v1/families/${current.value.family}/proactive-preferences/${current.value.owner}"
-    private fun action(block: suspend () -> Unit) {
+    private fun action(readSummary: Boolean = false, block: suspend () -> Unit) {
         if (current.value.busy || current.value.owner.isEmpty()) return
+        expiry?.cancel()
+        summaryPending = readSummary
         val stamp = generation
         current.value = current.value.copy(busy = true, summary = "", message = "")
         job = tasks.launch {
@@ -218,7 +221,12 @@ class ConversationToolsModel(private val gateway: ConversationToolsGateway, priv
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (generation == stamp) current.value = current.value.copy(summary = "", loaded = false,
                 message = "未完成。请检查网络、授权和设置版本后重新读取；离线不展示摘要或提交暂停。") }
-            finally { if (generation == stamp) current.value = current.value.copy(busy = false) }
+            finally {
+                if (generation == stamp) {
+                    summaryPending = false
+                    current.value = current.value.copy(busy = false)
+                }
+            }
         }
     }
     private fun apply(value: JSONObject) {
@@ -260,7 +268,7 @@ class ConversationToolsModel(private val gateway: ConversationToolsGateway, priv
             })
         }
     }
-    fun summary(id: String, reason: String?, request: Boolean = false) = action {
+    fun summary(id: String, reason: String?, request: Boolean = false) = action(readSummary = true) {
         require(UUID.fromString(id).toString() == id)
         require(reason == null || reason in listOf("FAMILY_CHECK_IN", "FOLLOW_UP"))
         val stamp = generation
@@ -268,14 +276,23 @@ class ConversationToolsModel(private val gateway: ConversationToolsGateway, priv
         val result = gateway.call("/v1/conversations/$id", reason = reason)
         showSummary(stamp, result)
     }
-    fun summary(reason: String) = action {
+    fun summary(reason: String) = action(readSummary = true) {
         require(reason in listOf("FAMILY_CHECK_IN", "FOLLOW_UP"))
         val stamp = generation
         val (family, owner) = current.value
         val result = gateway.call("/v1/families/$family/members/$owner/latest-conversation-summary", reason = reason)
         showSummary(stamp, result)
     }
-    fun dismissSummary() { expiry?.cancel(); current.value = current.value.copy(summary = "") }
+    fun dismissSummary() {
+        expiry?.cancel()
+        if (summaryPending) {
+            generation++
+            summaryPending = false
+            job?.cancel()
+            current.value = current.value.copy(busy = false)
+        }
+        current.value = current.value.copy(summary = "")
+    }
 
     private fun showSummary(stamp: Int, result: JSONObject) {
         if (stamp != generation) return

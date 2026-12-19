@@ -80,6 +80,13 @@ def extract_semantic(items, *, conversation_id, message_id, current_text):
         boundaries = [m.end() for m in re.finditer(r'[。！？!?；;\n]', current_text)]
         start = max((n for n in boundaries if n <= position), default=0)
         end = min((n for n in boundaries if n >= position + len(evidence)), default=len(current_text))
+        # An explicit change of subject after a completed third-person report
+        # can start a new assertion. Keep denials, quotes and later corrections.
+        prefix = current_text[start:position]
+        if (evidence.startswith('我') and re.fullmatch(
+                r'(?:女儿|儿子|朋友|邻居|他|她)(?:今天|刚才|昨天)?说(?:他|她|自己)[^，,]+[，,]\s*',
+                prefix) and not _NON_ASSERTED.search(prefix.split('说', 1)[1])):
+            start = position
         if _NON_ASSERTED.search(current_text[start:end]):
             continue
         if item.category in seen:

@@ -138,7 +138,7 @@ class MainActivity : ComponentActivity() {
                             val available = family != null && state.loggedIn && !state.offline && state.error.isBlank()
                             StandbySettings(reminderStore, repository::savedUserId, family ?: if (state.offline) null else "",
                                 if (available) ({ handsFree = true }) else null)
-                            if (handsFree && available && family != null) {
+                            if (handsFree && available) {
                                 Dialog(onDismissRequest = { handsFree = false },
                                     properties = DialogProperties(usePlatformDefaultWidth = false)) {
                                     ConversationPanel(conversationModel, family,

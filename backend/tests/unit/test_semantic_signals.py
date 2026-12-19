@@ -52,6 +52,13 @@ def test_model_cannot_supply_authority_or_nonaffirmed_observations(changes):
     assert extract('我头晕。', **changes) == ()
 
 
+def test_self_expression_after_independent_report_requires_a_clear_subject_switch():
+    evidence = '我一个人在家挺孤单的'
+    assert extract('女儿说她今天很忙，' + evidence, evidence, category='LONELY_EXPRESSION')
+    for prefix in ('女儿说，', '女儿说如果她很忙，', '女儿说“她今天很忙，'):
+        assert not extract(prefix + evidence, evidence, category='LONELY_EXPRESSION')
+
+
 def test_source_and_canonical_action_are_rechecked_before_persistence():
     cid, mid = uuid4(), uuid4()
     text = '好几天没见到闺女了，挺想她的。'

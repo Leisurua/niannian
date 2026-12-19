@@ -18,7 +18,7 @@ class ConversationToolsTest {
             this.reason = reason
             gate?.await()
             if (fail) error("fictional network failure")
-            return if (path.startsWith("/v1/conversations")) JSONObject().put("family_id", "family-a").put("owner_user_id", "elder")
+            return if (path.startsWith("/v1/conversations") || path.endsWith("/latest-conversation-summary")) JSONObject().put("family_id", "family-a").put("owner_user_id", "elder")
                 .put("summary_status", summaryStatus).put("summary", "Mock 虚构主题")
             else JSONObject().put("version", 2).put("timezone", "Asia/Shanghai").put("window_start", "08:00:00")
                 .put("window_end", "20:00:00").put("quiet_start", JSONObject.NULL).put("quiet_end", JSONObject.NULL)
@@ -48,6 +48,18 @@ class ConversationToolsTest {
         model.bind("family-a", "elder"); model.summary(cid, null); yield()
         model.bind("family-b", "elder"); gateway.gate!!.complete(Unit); yield()
         assertEquals("family-b", model.state.value.family); assertEquals("", model.state.value.summary)
+        model.clear()
+    }
+    @Test fun closingSummaryDiscardsPendingReadWithoutCancellingPreferences() = runBlocking {
+        val gateway = Gateway(); gateway.gate = CompletableDeferred()
+        val model = ConversationToolsModel(gateway, this)
+        model.bind("family-a", "elder"); model.summary("FOLLOW_UP"); yield()
+        model.dismissSummary()
+        assertFalse(model.state.value.busy)
+        model.refresh(); yield(); model.dismissSummary()
+        gateway.gate!!.complete(Unit); yield()
+        assertEquals("", model.state.value.summary)
+        assertTrue(model.state.value.loaded)
         model.clear()
     }
     @Test fun preferenceOfflineFailureClearsLoadedState() = runBlocking {

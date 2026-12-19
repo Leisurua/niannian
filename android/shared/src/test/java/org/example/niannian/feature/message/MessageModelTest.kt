@@ -68,6 +68,20 @@ class MessageModelTest {
         model.clear()
     }
 
+    @Test fun sendWaitsForVisibleReadToFinishLoading() = runBlocking {
+        val gateway = Gateway(); val model = MessageModel(gateway, true, this)
+        model.bind("family", "elder"); yield(); yield()
+        val waiting = CompletableDeferred<Unit>()
+        gateway.wait = waiting
+        model.markVisibleRead(setOf("letter")); yield()
+        model.send("新留言"); yield()
+        assertTrue(gateway.sentKeys.isEmpty())
+        waiting.complete(Unit)
+        withTimeout(3000) { while (model.state.value.busy) yield() }
+        assertEquals("family:CHILD:新留言", gateway.sent)
+        model.clear()
+    }
+
     @Test fun backgroundSyncKeepsChildComposerEnabledAndDoesNotDropSend() =
         verifyBackgroundSync(elder = false, user = "child", recipientRole = "ELDER")
 

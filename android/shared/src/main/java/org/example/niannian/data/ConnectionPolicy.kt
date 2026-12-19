@@ -3,6 +3,9 @@ package org.example.niannian.data
 import java.net.URI
 
 object ConnectionPolicy {
+    fun usbOrigin(defaultOrigin: String): String =
+        defaultOrigin.takeIf { URI(it).host in setOf("127.0.0.1", "localhost") } ?: "http://127.0.0.1:8000"
+
     fun origin(value: String, debug: Boolean): String {
         val uri = try { URI(value.trim()) } catch (_: Exception) {
             throw IllegalArgumentException("服务地址格式不正确。")

@@ -6,17 +6,17 @@ import time
 from typing import Literal
 from uuid import UUID, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.integrations.contracts import (
     AvatarState, AvatarStateRequest, LLMRequest, LLMResponse,
     ProviderStatus, TTSRequest,
 )
-from app.integrations.mock import MockAvatar, MockLLM, MockTTS
+from app.integrations.mock import MockLLM
 from app.ai.signal_candidates import SemanticSignal, extract_mock, extract_semantic
 from app.modules.safety.rules import evaluate, supports_scam_advice, WARNING, SCAM_ADVICE, EMERGENCY_COPY, RULE_VERSION
 
-PROMPT_VERSION = '1.5.0'
+PROMPT_VERSION = '1.8.0'
 IDENTITY = '您好，我是念念 AI，来陪您聊聊天。试聊使用预设回复，日期、天气和提醒仍可照常查询。今天想问什么？'
 REAL_IDENTITY = '你好，我是念念 AI，不是真实家人。闲聊文字会交给 AI 服务生成回复；日期、天气和提醒会查询实际数据。今天想问什么？'
 UNKNOWN = '我不确定，可以问问家人。当前没有可用且获准引用的家庭记忆。'
@@ -27,17 +27,44 @@ SYSTEM_UNKNOWN = '我现在没有可核实的天气、时间安排或提醒信�
 REPLIES = frozenset((IDENTITY, UNKNOWN, UNAVAILABLE, CHAT, HELP, SYSTEM_UNKNOWN, WARNING, EMERGENCY_COPY))
 
 
-class ConversationOutput(BaseModel):
+DailyQuery = Literal['DATE', 'WEATHER', 'REMINDERS']
+
+
+class ChatOutput(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     reply: str = Field(min_length=1, max_length=2000)
     memory_refs: list[UUID] = Field(max_length=5)
+    daily_queries: list[DailyQuery] = Field(default_factory=list, max_length=3)
+    signal_candidates: list[SemanticSignal] = Field(default_factory=list, max_length=3)
+    scam_evidence: str | None = Field(default=None, min_length=2, max_length=240)
+
+
+class ConversationOutput(ChatOutput):
+    """Strict legacy contract used by Mock and previously configured providers."""
     intent: Literal['GENERAL_CHAT', 'MEMORY_QUERY']
     needs_clarification: bool
     memory_candidates: list[dict] = Field(max_length=5)
     signal_candidates: list[SemanticSignal] = Field(max_length=3)
-    scam_evidence: str | None = Field(default=None, min_length=2, max_length=240)
     blocked_action: str | None
     uncertainty_reason: str | None = Field(max_length=240)
+
+
+def real_output(data):
+    # Accept the complete old shape, but never ignore extra action fields.
+    schema = ConversationOutput if 'intent' in data else ChatOutput
+    try:
+        return schema.model_validate_json(json.dumps(data))
+    except ValidationError as exc:
+        errors = exc.errors(include_input=False)
+        invalid = {e['loc'][0] for e in errors if e['loc']}
+        if (not invalid or not invalid <= {'signal_candidates', 'scam_evidence'}
+                or any(e['type'] == 'extra_forbidden' for e in errors)):
+            raise
+        # Discard an invalid observation batch; revalidate every other field.
+        clean = dict(data)
+        for key in invalid:
+            clean[key] = [] if key == 'signal_candidates' else None
+        return schema.model_validate_json(json.dumps(clean))
 
 
 def reply_for(text):
@@ -74,6 +101,7 @@ class TurnResult:
     memory_records: tuple = ()
     signal_candidates: tuple = ()
     signal_mode: str = 'MOCK'
+    daily_queries: tuple[DailyQuery, ...] = ()
 
 
 def grounded_reply(text, memories):
@@ -99,8 +127,8 @@ class AIOrchestrator:
         if not 0 < timeout <= 20:
             raise ValueError('Conversation deadline must be within 20 seconds')
         self.llm = llm or MockConversationLLM()
-        self.tts = tts or MockTTS()
-        self.avatar = avatar or MockAvatar()
+        self.tts = tts
+        self.avatar = avatar
         self.timeout = timeout
 
     async def handle(self, *, request_id: str, conversation_id: UUID, text: str, memory_records=(), recent_turns=()) -> TurnResult:
@@ -113,6 +141,7 @@ class AIOrchestrator:
         safety = None
         capabilities = None
         signal_mode = 'MOCK'
+        queries = ()
         if isinstance(text, str) and text.strip() and len(text) <= 2000:
             safety = evaluate(text)
         if safety and safety.message:
@@ -142,18 +171,19 @@ class AIOrchestrator:
                     conversation_context={'conversation_id': str(conversation_id), 'input_mode': 'TEXT',
                                           'recent_turns': list(recent_turns)[-6:]},
                     authorized_memory=memories, user_input=text, safety_context={},
-                    output_schema=ConversationOutput.model_json_schema(),
+                    output_schema=(ChatOutput if real else ConversationOutput).model_json_schema(),
                     prompt_id='conversation', prompt_version=PROMPT_VERSION)
                 response = await self.llm.generate(request)
                 if (response.status != ProviderStatus.SUCCEEDED or response.provider != capabilities.provider
                         or response.prompt_id != 'conversation' or response.prompt_version != PROMPT_VERSION):
                     raise ValueError('Invalid provider response')
                 # JSON validation accepts UUID strings while retaining strict booleans/types.
-                output = (ConversationOutput.model_validate_json(json.dumps(response.structured_output)) if real
+                output = (real_output(response.structured_output) if real
                           else ConversationOutput.model_validate(response.structured_output))
                 allowed_refs = {r.id for r in memory_records}
                 if (not output.reply.strip() or not set(output.memory_refs) <= allowed_refs
-                        or output.memory_candidates or (not real and output.signal_candidates) or output.blocked_action is not None
+                        or (isinstance(output, ConversationOutput) and (output.memory_candidates or output.blocked_action is not None))
+                        or (not real and (output.signal_candidates or output.daily_queries))
                         or (not real and (output.reply != expected_reply or output.memory_refs != expected_refs
                             or output.scam_evidence is not None))):
                     raise ValueError('Untrusted response')
@@ -163,24 +193,30 @@ class AIOrchestrator:
                         message_id=uuid5(conversation_id, request_id), current_text=text)
                 else:
                     candidates = extract_mock(text, conversation_id=conversation_id, message_id=uuid5(conversation_id, request_id))
-                optional_fallback = 'TTS_UNAVAILABLE'
                 # Even unquoted context can influence free-form output; revalidate all of it.
                 used = tuple(memory_records) if real else tuple(r for r in memory_records if r.id in output.memory_refs)
                 if real and supports_scam_advice(text, output.scam_evidence):
                     reply, state, used = SCAM_ADVICE, AvatarState.WARNING, ()
-                try:
-                    async with asyncio.timeout(min(2.0, self.timeout)):
-                        speech = await self.tts.synthesize(TTSRequest(request_id=request_id, text=reply))
-                        if speech.provider != 'mock' or speech.audio is not None:
-                            raise ValueError('Audio is disabled')
-                except Exception:
-                    code = 'TTS_UNAVAILABLE'
-                optional_fallback = 'AVATAR_UNAVAILABLE'
-                try:
-                    async with asyncio.timeout(min(2.0, self.timeout)):
-                        await self.avatar.set_state(AvatarStateRequest(request_id=request_id, state=AvatarState.IDLE))
-                except Exception:
-                    code = code or 'AVATAR_UNAVAILABLE'
+                elif real and output.daily_queries:
+                    queries = tuple(dict.fromkeys(output.daily_queries))
+                    reply = '正在查询。'
+                # Production playback starts after publication checks in the WebSocket handler.
+                if self.tts is not None:
+                    optional_fallback = 'TTS_UNAVAILABLE'
+                    try:
+                        async with asyncio.timeout(min(2.0, self.timeout)):
+                            speech = await self.tts.synthesize(TTSRequest(request_id=request_id, text=reply))
+                            if speech.provider != 'mock' or speech.audio is not None:
+                                raise ValueError('Audio is disabled')
+                    except Exception:
+                        code = 'TTS_UNAVAILABLE'
+                if self.avatar is not None:
+                    optional_fallback = 'AVATAR_UNAVAILABLE'
+                    try:
+                        async with asyncio.timeout(min(2.0, self.timeout)):
+                            await self.avatar.set_state(AvatarStateRequest(request_id=request_id, state=AvatarState.IDLE))
+                    except Exception:
+                        code = code or 'AVATAR_UNAVAILABLE'
                 optional_fallback = None
         except asyncio.CancelledError:
             raise
@@ -200,7 +236,7 @@ class AIOrchestrator:
             result_status='FAILED' if state == AvatarState.ERROR else 'PARTIAL' if code else 'SUCCEEDED',
             fallback_code=code, memory_candidate_count=0, signal_candidate_count=len(candidates) if state != AvatarState.ERROR else 0)
         return TurnResult(reply, state, code, trace, used if state != AvatarState.ERROR else (),
-            candidates if state != AvatarState.ERROR else (), signal_mode)
+            candidates if state != AvatarState.ERROR else (), signal_mode, queries if state == AvatarState.IDLE else ())
 
 
 def configured_orchestrator(settings):

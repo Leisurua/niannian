@@ -225,7 +225,7 @@ fun MessagePanel(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "留言暂时没有同步，请稍后再试。",
+                        text = state.error,
                         color = ChatErrorText,
                         fontSize = 13.sp,
                         modifier = Modifier.weight(1f)
@@ -235,7 +235,7 @@ fun MessagePanel(
                         onClick = { model.refresh() },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        Text("重试", color = ChatErrorText, fontWeight = FontWeight.SemiBold)
+                        Text("刷新留言", color = ChatErrorText, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -578,7 +578,7 @@ private fun ChatMessageRow(
                 }
                 item.sendStatus == SendStatus.FAILED -> {
                     Text(
-                        text = "发送失败，点此重试",
+                        text = "未确认发送，点此重试",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         color = ChatErrorText,

@@ -79,10 +79,13 @@ internal class BleHelpButton(context: Context) {
     private val timeout = Runnable { if (gatt != null && !subscribed) disconnected("连接超时") }
     private val endScan = Runnable {
         stopScan()
-        if (found.isEmpty()) message("未找到按钮。请让按钮进入配对模式并靠近平板。")
+        if (found.isEmpty()) message("未找到按钮。请让按钮进入配对模式，靠近本机后重新搜索。需要帮助时请使用屏幕求助按钮。")
         else message("请选择要绑定的按钮。")
     }
     private val checkBond = Runnable { finishPairing() }
+
+    val supported = Build.VERSION.SDK_INT >= 31 && bluetooth != null &&
+        app.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)
 
     fun availablePermissions() = Build.VERSION.SDK_INT >= 31 && blePermissions.all {
         app.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
@@ -138,7 +141,7 @@ internal class BleHelpButton(context: Context) {
             message("请先登录并选择当前家庭。")
             return false
         }
-        if (Build.VERSION.SDK_INT < 31 || bluetooth == null || !app.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) {
+        if (!supported || bluetooth == null) {
             message("此功能需要 Android 12 或更新版本及 BLE 支持。请使用屏幕求助按钮。")
             return false
         }
@@ -229,7 +232,7 @@ internal class BleHelpButton(context: Context) {
 
     private fun pairingFailed() {
         pairing = null
-        current.value = HelpButtonState(message = "配对未完成。请检查串口配对码并重新搜索。")
+        current.value = HelpButtonState(message = "配对未完成。请与安装人员核对按钮配对码，然后重新搜索。")
     }
 
     private fun connect() {

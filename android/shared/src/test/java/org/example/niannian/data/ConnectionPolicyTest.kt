@@ -5,6 +5,12 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class ConnectionPolicyTest {
+    @Test fun usbShortcutUsesConfiguredLoopbackPortOnly() {
+        val qa = "http://127.0.0.1:18193"
+        assertEquals(qa, ConnectionPolicy.usbOrigin(qa))
+        assertEquals("http://127.0.0.1:8000", ConnectionPolicy.usbOrigin("https://example.com"))
+    }
+
     @Test fun releaseRequiresHttpsAndRejectsEmbeddedCredentials() {
         assertEquals("https://example.com", ConnectionPolicy.origin("https://example.com/", false))
         listOf("http://example.com", "http://10.0.2.2:8000", "https://user@example.com", "https://example.com?token=x",

@@ -1,6 +1,5 @@
 package org.example.niannian.elder
 
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.rememberScrollState
@@ -61,7 +60,7 @@ internal fun BleHelpSettings(button: BleHelpButton, canBind: Boolean) {
         }
         Text(label, fontSize = 18.sp)
     }
-    if (Build.VERSION.SDK_INT < 31) return
+    if (!button.supported) return
     if (state.bound) {
         DeviceButton("连接或恢复附近设备权限") {
             if (button.availablePermissions()) button.reconnectNow() else permission.launch(blePermissions)

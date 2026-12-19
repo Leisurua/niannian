@@ -52,15 +52,31 @@ def test_real_json_roundtrip_and_short_context():
     assert body["model"] == "fictional-model"
     assert "thinking" not in body
     assert body["response_format"] == {"type": "json_object"}
+    schema = json.loads(body["messages"][0]["content"].split("只输出 JSON，符合以下 schema：\n")[1])
+    assert set(schema["properties"]) == {"reply", "memory_refs", "signal_candidates", "scam_evidence", "daily_queries"}
     payload = json.loads(body["messages"][1]["content"])
     assert payload["recent_turns"] == [{"user": "你好", "assistant": "您好"}]
     assert "我喜欢种花" not in str(result.trace)
 
 
+@pytest.mark.parametrize("optional", [
+    {}, {"signal_candidates": [{"category": "LIFE_STORY", "evidence": ""}]},
+    {"scam_evidence": 123}, {"signal_candidates": None, "scam_evidence": "x" * 241},
+])
+def test_compact_response_discards_invalid_optional_evidence(optional):
+    result = turn(adapter(lambda _: response(dict(reply="种花很有意思。", memory_refs=[], **optional))))
+    assert result.assistant_text == "种花很有意思。"
+    assert result.signal_candidates == ()
+    assert result.fallback_code is None
+
+
 @pytest.mark.parametrize("value", [
+    dict(reply="你好", memory_refs=[str(uuid4())], signal_candidates=None),
+    dict(reply="你好", memory_refs=[], signal_candidates=[{"action": "CALL"}]),
     output(reply=" "), output(reply="x" * 2001), output(memory_refs=[str(uuid4())]),
     output(needs_clarification="false"), output(signal_candidates=[{"type": "EMERGENCY"}]),
     output(memory_candidates=[{"content": "invented"}]), output(execute="CALL"),
+    output(daily_queries=["FEEDBACK"]), output(daily_queries=[{"name": "REMINDERS", "user_id": "other"}]),
     output(blocked_action="CALL"), output(intent="CALL_NOW"),
 ])
 def test_real_untrusted_schema_or_authority_fails_closed(value):

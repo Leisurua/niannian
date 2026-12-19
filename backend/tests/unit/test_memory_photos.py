@@ -43,13 +43,25 @@ def test_chat_health_drafts_cannot_use_family_memory_permission(monkeypatch, con
     authorize.assert_not_awaited()
 
 
-def test_ordinary_chat_draft_still_requires_owner_and_reviewer_grants(monkeypatch):
+@pytest.mark.parametrize('text', [
+    '我喜欢唱歌，别帮我交给家人确认', '我想吃面，不给家人确认', '我喜欢听戏，帮我记住',
+    '我喜欢听戏，交给家人确认吗？', '女儿说我喜欢听戏，交给家人确认', '“我喜欢听戏”，交给家人确认',
+    '我喜欢听戏，不要，交给家人确认', '我每天吃药，交给家人确认', '我的账号是１２３ ４５，交给家人确认',
+])
+def test_draft_requires_unambiguous_non_sensitive_sharing_request(text):
+    from app.modules.memory.service import draft_request
+    assert not draft_request(text)
+
+
+@pytest.mark.parametrize('command', ['请把这段记忆交给家人确认：{}', '{}交给家人确认。', '{}帮我记住，给家人核对一下'])
+def test_ordinary_chat_draft_still_requires_owner_and_reviewer_grants(monkeypatch, command):
     from app.ai.signal_candidates import extract_semantic
     from app.modules.memory import service
     from app.platform.errors import AppError
 
     content = '我年轻时在纺织厂工作。'
-    text = '请把这段记忆交给家人确认：' + content
+    text = command.format(content)
+    content = content if text.endswith(content) else content.rstrip('。')
     candidates = extract_semantic([dict(category='LIFE_STORY', evidence=content,
         subject='SELF', assertion='AFFIRMED')], conversation_id=FAMILY,
         message_id=uuid5(FAMILY, 'turn-1'), current_text=text)

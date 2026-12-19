@@ -271,7 +271,7 @@ internal fun ConversationUsageDialog(handsFree: Boolean, llmMode: String, onClos
                 Text(if (handsFree) "回答结束后可继续说话，也可以说“结束聊天”。"
                     else "点击说话后可说“再说一遍”“慢一点”“恢复语速”“停一下”或“结束聊天”。播放时可点“打断并说话”或停止。", fontSize = 18.sp)
                 Text("朗读音量可用手机音量键调整。", fontSize = 18.sp)
-                if (llmMode == "real") Text("想让家人核对一段往事，可以说“请把这段记忆交给家人确认：”再说一句自己的往事或偏好。", fontSize = 18.sp)
+                if (llmMode == "real") Text("想请家人核对往事或喜好，可以说“我喜欢听戏，交给家人确认”。只说“帮我记住”不会保存或分享。", fontSize = 18.sp)
                 if (llmMode == "mock") Text("闲聊时，小念只能简单回答。日期、天气和提醒仍可照常查询。", fontSize = 18.sp)
                 Text("已内置中文模型时，声音在本机识别。系统识别和朗读服务可能联网。应用不保存录音；控制口令直接执行，其他文字用于查询或 AI 对话。请勿说出密码或验证码。", fontSize = 18.sp)
             }

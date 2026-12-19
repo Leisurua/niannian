@@ -144,8 +144,8 @@ class ConversationModel(private val gateway: ConversationGateway, private val sc
     fun setWeatherCity(id: Int?) { weatherCityId = id?.takeIf { it > 0 } }
 
     fun start() {
-        voiceSelectionPending = false
         if (current.value.busy || current.value.connected || current.value.family.isEmpty()) return
+        voiceSelectionPending = false
         val stamp = ++generation
         current.value = current.value.copy(busy = true, reply = "", message = "正在连接…")
         job = tasks.launch {

@@ -113,8 +113,13 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
                 polling?.cancel()
                 operation?.cancel()
             }
-            val message = if (error is ApiFailure || error is IllegalArgumentException) error.message.orEmpty()
-                else "连接未完成，恢复后会自动补收。发送结果未确认时，请点击重试。"
+            val message = when ((error as? ApiFailure)?.status ?: 0) {
+                401 -> "登录已失效，请重新登录后查看留言。"
+                403 -> "暂时无法访问留言，请检查家庭成员资格和权限。"
+                408, 429 -> "留言暂未同步，请稍后刷新。"
+                in 400..499 -> "留言操作未完成，请检查家庭和收件人。"
+                else -> "留言暂未同步，连接恢复后会自动补收。"
+            }
             current.value = if (clearOnError || unauthorized) {
                 current.value.copy(items = emptyList(), loaded = false, loading = false, error = message)
             } else {
@@ -195,6 +200,7 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
         operation = tasks.launch {
             try {
                 refreshJob?.join()
+                readJob?.join()
                 val ok = runAction(stamp, family, clearOnError = false) {
                     gateway.send(family, if (elder) "CHILD" else "ELDER", clean, key)
                     if (stamp != generation) return@runAction
@@ -231,6 +237,7 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
         operation = tasks.launch {
             try {
                 refreshJob?.join()
+                readJob?.join()
                 val ok = runAction(stamp, family, clearOnError = false) {
                     gateway.send(family, if (elder) "CHILD" else "ELDER", item.text, key)
                     if (stamp != generation) return@runAction
@@ -267,6 +274,7 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
         operation = tasks.launch {
             try {
                 refreshJob?.join()
+                readJob?.join()
                 runAction(stamp, family, clearOnError = false) {
                     require(current.value.items.any { it.id == item.id })
                     gateway.delete(item.id)

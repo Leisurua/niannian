@@ -18,8 +18,8 @@ from app.platform.errors import AppError
 from app.platform.identifiers import utcnow, uuid7
 from app.platform.resource_access import authorize, check_version
 
-INVITATION = '我是念念 AI。要不要聊聊今天想做的事？您可以选择聊一会儿、暂时不聊，或今天少打扰。'
-OPENING = '我愿意聊一会儿。请用一句简短、温和的问题，和我聊聊今天想做的事，不要替我编造经历。'
+INVITATION = '我是念念 AI。今天有什么想聊的吗？可以聊一会儿，也可以选“暂时不聊”或“今天少打扰我”。'
+OPENING = '我愿意聊一会儿。请从今天的小事或兴趣爱好里挑一个话题，问一个自然简短的问题，不要替我编造经历。'
 INVITATION_LIFETIME = timedelta(minutes=5)
 
 

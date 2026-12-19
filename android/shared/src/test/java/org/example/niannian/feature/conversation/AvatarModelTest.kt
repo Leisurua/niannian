@@ -79,6 +79,7 @@ class AvatarModelTest {
         gateway.fail = false
         model.recheck("family", "elder"); ready()
         assertNotNull(model.state.value.pack)
+        assertTrue(model.state.value.message.contains("正在使用本机自定义形象"))
         model.bind("other", "elder"); ready()
         assertNull(model.state.value.pack); assertNull(store.bytes)
     }
