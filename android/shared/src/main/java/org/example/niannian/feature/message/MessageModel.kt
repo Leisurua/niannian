@@ -224,8 +224,12 @@ class MessageModel(private val gateway: MessageGateway, private val elder: Boole
     }
 
     fun retry(item: FamilyLetter) {
-        if (item.sendStatus != SendStatus.FAILED || current.value.busy || current.value.family.isBlank()) return
-        val stamp = generation; val family = current.value.family
+        val state = current.value
+        if (state.busy || state.family.isBlank() || item.sendStatus != SendStatus.FAILED) return
+        // Switching accounts or families invalidates callbacks from the previous chat.
+        if (item !in state.pendingItems) return
+        val stamp = generation
+        val family = state.family
         val key = item.idempotencyKey.ifBlank { UUID.randomUUID().toString() }
         current.value = current.value.copy(
             busy = true,

@@ -169,6 +169,30 @@ class MessageModelTest {
         model.clear()
     }
 
+    @Test fun staleRetryCannotSendIntoAnotherFamilyOrAccount() = runBlocking {
+        val gateway = Gateway()
+        val model = MessageModel(gateway, false, this)
+        try {
+            model.bind("family", "child")
+            yield()
+            gateway.sendFail = true
+            model.send("原家庭留言")
+            yield()
+            val failed = model.state.value.pendingItems.single()
+            gateway.sendFail = false
+            model.bind("other", "child")
+            model.retry(failed)
+            yield()
+            model.bind("family", "other-child")
+            model.retry(failed)
+            yield()
+            assertEquals(1, gateway.sentKeys.size)
+            assertEquals("", gateway.sent)
+        } finally {
+            model.clear()
+        }
+    }
+
     @Test fun deleteRemovesOwnSentMessageAndIgnoresIncomingMessage() = runBlocking {
         val gateway = Gateway()
         gateway.outbox.add(JSONObject().put("id", "own-1").put("family_id", "family").put("created_at", "2026-10-21T01:00:00Z")

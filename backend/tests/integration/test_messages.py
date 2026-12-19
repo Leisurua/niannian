@@ -75,7 +75,13 @@ def test_device_and_message_family_isolation_roles_and_revocation(system):
     register(client, other, other_fid)
     assert register(client, other, fid).status_code == 404
     assert client.get('/v1/devices?family_id=' + fid, headers=other).status_code == 404
-    assert client.get('/v1/messages/' + message['id'], headers=other).status_code == 404
+    denied = client.get('/v1/messages/' + message['id'], headers=other)
+    assert denied.status_code == 404
+    assert denied.headers['cache-control'] == 'no-store'
+    assert set(denied.json()) == {'error', 'request_id'}
+    assert message['payload']['text'] not in denied.text
+    assert message['sender_user_id'] not in denied.text
+    assert message['deliveries'][0]['id'] not in denied.text
     assert post(client, '/v1/messages', other, body(fid)).status_code == 409
     assert post(client, '/v1/messages', other, body(other_fid)).status_code == 409
     assert post(client, '/v1/message-deliveries/' + message['deliveries'][0]['id'] + '/read', other).status_code == 404
