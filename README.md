@@ -1,23 +1,42 @@
-# 念念 NianNian
+# 念念 · NianNian
 
-面向老人和家属的 AI 陪伴课程项目：Android 双端、FastAPI 单体后端、Windows 两个演示界面和 Linux 部署。
+**给长辈一个能聊家常的 AI，也给家人一个能及时回应的地方。**
 
-当前可运行 Demo 登录/家庭授权、家庭记忆及私有照片、文字会话与授权 RAG、提醒/离线反馈、受控摘要、主动邀请、规则警告和家属应用内通知；Android 与 Windows 共用设备注册、家庭文字留言和回执接口。真实电话送达和后台推送仍待验证，当前真机验收范围见 [路线图](docs/roadmap.md#真实陪伴主线)。
+长辈问「上次去公园带了什么？」时，念念可以根据本人允许使用的家庭记忆回答。说「请家人尽快联系我」时，长辈能看到求助有没有发出、家人有没有确认。家属可以安排提醒、留下文字消息，也可以在获得授权后查看一周的互动情况。
 
-## 四人团队从这里开始
+念念是一个面向家庭的 AI 陪伴课程项目。Android 老人端和家属端是主要使用入口，Windows 客户端可参与家庭通信。各端共用一套 FastAPI 后端。念念会说明自己的 AI 身份，求助功能不会自动呼叫急救服务。
 
-| 要做什么 | 唯一主要说明 |
+[期末演示与完成范围](docs/roadmap.md) · [本地运行](docs/deployment.md#本地后端) · [系统架构](docs/architecture.md) · [产品需求](nian-nian-requirements-design.md)
+
+## 从长辈和家人两侧看念念
+
+| 场景 | 长辈能做什么 | 家人能做什么 |
+| --- | --- | --- |
+| 聊家常 | 用语音或文字提问，打断、重听回答，看数字人随播音变化 | 整理家庭故事和照片，供确认和授权后使用 |
+| 记住安排 | 查看今天的事，完成、稍后处理或说明跳过原因 | 设置提醒，查看这一次的实际反馈 |
+| 保持联系 | 发求助、看处理进度，收发文字留言 | 确认关注、记录联系结果、标记解决，查看留言回执 |
+| 回顾一周 | 决定是否参与统计，随时管理授权 | 查看获准的互动时段、常聊主题和提醒反馈 |
+
+**建议从一条提醒开始演示。** 家属设置「晚饭后给花浇水」，长辈选择稍后提醒，再完成这件事。回到家属端刷新，核对同一次提醒的反馈。完整流程见[演示顺序](docs/roadmap.md#真实陪伴主线)。
+
+## 选择运行方式
+
+| 想体验什么 | 从这里开始 |
 | --- | --- |
-| 运行后端、Android、Windows 或 Linux | [部署与联调](docs/deployment.md) |
-| 找模块、理解客户端与服务关系 | [当前结构](docs/architecture.md) |
-| 查接口字段/状态 | [OpenAPI](docs/openapi.yaml)，运行服务的 `/docs`、`/openapi.json` |
-| 查表、字段、关系和迁移 | [数据库](docs/database.md) |
-| 修改 AI、RAG、摘要或风险规则 | [AI](docs/ai.md) |
-| 查权限、撤权、照片、缓存和保留期 | [安全](docs/security.md) |
-| 看当前进度和待开发能力 | [路线图](docs/roadmap.md) |
+| 在一台手机上切换两个角色 | [启动本地依赖和后端](docs/deployment.md#本地后端)，按 [Android USB 联调](docs/deployment.md#android)配置个人账号测试环境 |
+| 体验真实模型和中文语音 | [开发环境接入 LLM](docs/deployment.md#真实-llm-文字联调) · [离线中文模型](docs/deployment.md#离线待机与提醒) |
+| 把电脑作为家庭成员接入 | [Windows 客户端](docs/deployment.md#windows) |
+| 让多台设备连接同一台服务器 | [Linux 部署](docs/deployment.md#linux-服务端) · [无线配对](docs/deployment.md#无线家庭配对) |
 
-代码入口：`backend/app/modules/` 业务，`backend/app/ai/` 编排，`backend/app/worker/` 后台；`android/app-elder/`、`app-family/` 与 `shared/`；`windows/src/`；`infra/`。
+默认聊天使用 Mock。设备能朗读、数字人能动嘴，都不能证明已调用真实模型。演示请使用虚构家庭和独立数据库。
 
-分工与工作方式见 [AGENTS.md](AGENTS.md)，产品目标见 [需求说明](nian-nian-requirements-design.md)。日常只运行必要 lint、关联测试和相关构建，命令见 [测试说明](tests/README.md)。不新增分周文档或重复报告；旧设计与讨论查 Git 历史。
+## 代码与文档
 
-默认不保存原始音频，不提交密钥、真实家庭资料、照片或敏感全文。当前实现和目标需求分开维护，不能用接口草案、Mock 或测试数量表示功能已完成。
+| 工作方向 | 代码入口 | 设计与约定 |
+| --- | --- | --- |
+| 家庭、授权和日常业务 | [后端模块](backend/app/modules/) · [后台任务](backend/app/worker/) | [接口](docs/openapi.yaml) · [数据库](docs/database.md) · [隐私与撤回](docs/security.md) |
+| 对话、记忆和语音 | [AI 编排](backend/app/ai/) · [服务接入](backend/app/integrations/) | [一轮对话如何完成](docs/ai.md) |
+| Android 与设备 | [双端及共享模块](android/) · [按钮固件](firmware/) | [客户端结构](docs/architecture.md#客户端和交互) |
+| 桌面端与部署 | [Windows](windows/) · [部署配置](infra/) | [运行手册](docs/deployment.md) |
+
+[测试方法与验证记录](tests/README.md) · [团队分工与开发准则](AGENTS.md)

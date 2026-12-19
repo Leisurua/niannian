@@ -2,6 +2,18 @@
 
 PostgreSQL/pgvector 是唯一事实库，异步 SQLAlchemy 模型注册于 [platform/models.py](../backend/app/platform/models.py)。业务/平台表见下文，Alembic 自带的 alembic_version 不计入。没有 conversation_message、weekly_report、emergency_contact 等规划表；周报按需聚合，不保存易过期的报告副本。
 
+## 从业务操作定位数据
+
+| 想核对的问题 | 从哪里查 |
+| --- | --- |
+| 家人为什么看不到一条记忆？ | 先看成员关系和分项授权，再核对记忆主体、确认状态、删除状态和索引版本 |
+| 同一提醒是否反馈了两次？ | 区分提醒规则与当次执行，按执行记录和幂等键核对 |
+| 通知发出后谁处理了？ | 分开查看关注事件、通知尝试与家属处理记录 |
+| 家庭消息是否已读？ | 从留言找到接收成员对应的投递记录，区分接收与已读 |
+| 后台任务为何没有完成？ | 检查任务状态、租约、下一次重试与 worker 心跳 |
+
+[字段字典](#字段字典) · [迁移与生命周期](#迁移和生命周期) · [权限规则](security.md) · [运行运维](deployment.md)
+
 ## 关系和约定
 
 - User 通过 FamilyMember 加入 Family；Consent 连接家庭、主体和指定 grantee。角色属于家庭关系，不属于全局用户身份。

@@ -1,46 +1,35 @@
 # 运行与部署
 
-## 账户生命周期运维
+从仓库根目录开始。首次演示建议选 **USB 双端联调**，先打通账号、家庭、提醒和留言。需要使用真实模型时，再切换到开发环境。
 
-升级 API/worker 前，在 `backend/` 运行 `python -m alembic upgrade head`，随后重启二者。当前迁移版本见 [数据库说明](database.md)。账户接口与凭证找回方式见 [OpenAPI](openapi.yaml)。
+| 目标 | 服务端配置 | 客户端与限制 |
+| --- | --- | --- |
+| USB 双端联调 | `APP_ENV=test`、`AUTH_MODE=password`、`PROVIDER_MODE=mock` | [Android QA 包](#android)，两个虚构个人账号。回环端口 18193，聊天使用 Mock |
+| 体验演示账号 API | `APP_ENV=demo`、`AUTH_MODE=demo` | 通过本机 `/docs` 体验内置身份，默认端口 8000 |
+| 接入真实模型 | `APP_ENV=dev`、显式配置 [LLM](#真实-llm-文字联调) | 个人账号模式需 HTTPS，参见[无线家庭配对](#无线家庭配对)。密钥只放服务端 |
+| 多设备长期联机 | [Linux 服务端](#linux-服务端) | [Android](#android) 和 [Windows](#windows) 使用同一服务地址 |
 
-Android 在老人端「我的」或家属端「家庭」打开「数据与注销」。Windows 在老人端侧栏或子女端「连接与登录」打开「本人数据管理 / 删除回执」。本人登录后选择 ZIP 保存位置，界面显示生成和下载状态。删除前先保存独立查询凭证，再确认删除；提交后本机清除登录与私有缓存。退出后可在欢迎页从「查询账户删除进度」打开保存的 JSON 凭证并核对原服务器，查询服务端清理、备份及各供应商状态。导出 ZIP 和查询凭证由本人保管，请保存到只有本人可访问的位置。
-
-Android 删除确认时可开启「完成后通知这台设备」，也可打开原有凭证后选择「完成后提醒我」。念念前台约每分钟检查一次。退出登录、离开界面或重启设备后，由 Android 在有网时安排后台检查，周期设为 15 分钟，系统可能延迟。全部核验后，有通知权限时发系统通知，打开念念也会显示完成提示。Windows 在运行期间和下次启动时自动检查已登记的凭证，全部核验后弹窗。请保留凭证文件，移动文件后可重新打开并选择「完成后提醒我」。
-
-可配置 `BACKUP_RETENTION_DAYS=30`、`AUDIT_RETENTION_DAYS=90`、`TASK_RETENTION_DAYS=7`、`ACCOUNT_EXPORT_MAX_BYTES=104857600`。`BACKUP_DIRECTORY` 默认为空；只有显式指定的私有目录会启用自动备份期限清理。备份文件须命名为 `niannian-backup-YYYYMMDDTHHMMSSZ.dump`、`.sql.gz`、`.tar.gz` 或 `.zip`，时间为备份快照的 UTC 时间，不因复制而改写；写入完成后才使用该名称。清理不递归、不跟随符号链接/目录联接、不删除其他文件；目录必须仅由可信运维账号写入。此功能不自动创建备份。
-
-Linux Compose 的 `BACKUP_DIRECTORY` 是容器内路径；启用时需通过本地 Compose override 为 worker 挂载对应私有备份目录并授予删除权限，不能只填写主机路径。默认不挂载备份，也不启用自动目录清理；可以先用下面的运维 CLI 在备份所在主机预览和清理。
-
-```sh
-# 在 backend/ 执行；先预览，--apply 才物理删除指定目录里的到期备份
-python -m app.modules.account.admin prune-backups --directory /srv/niannian/backups
-python -m app.modules.account.admin prune-backups --directory /srv/niannian/backups --apply
-python -m app.modules.account.admin pending
-# 核实全部备份/供应商副本后，用真实报告/工单文件的摘要确认对应范围
-python -m app.modules.account.admin confirm-copy <deletion-id> backup --operator <operator-ref> --evidence-file <verified-report>
-python -m app.modules.account.admin confirm-copy <deletion-id> provider --provider <exact-provider-from-pending> --operator <operator-ref> --evidence-file <verified-report>
-```
-
-确认命令只能在有数据库访问权限的运维环境执行，无公网管理员绕过接口。应核查服务账号、发送时间范围、供应商备份/日志及合同留存；没有完成凭据时保持待处理。升级前的 LEGACY_UNVERIFIED 必须核查历史供应商，而不是直接按当前 Mock 设置确认；若核实从未外发，也需对应库存/配置核验记录。设备系统语音服务无法核实时保留待处理。命令只保存操作人引用与证据的摘要，不保存报告中的个人正文。备份清理成功、期限到期、供应商受理工单、单条 API 记录消失均不能替代全范围核验。
-
-`confirm-copy` 必须提供非空的操作人引用和证据文件。运维人员负责核验证据覆盖范围。
-
-MinIO/S3 服务身份另需对象版本枚举和删除权限；账号文件清理失败会重试，回执保持未完成。云快照、异地复制和非管理目录备份必须另行配置相同或更短期限并核验。恢复旧备份前须停止 API/worker 外部访问，保存并比对当前删除记录，在恢复库重新执行已删除账户的清理和文件删除，再合并现有回执/供应商核验记录，确认已删除账户仍不可登录后才能开放；当前未提供自动跨备份重放工具，不能直接把旧快照当作可上线恢复结果。完整边界仅在 [security](security.md#账户级生命周期) 维护。
+**按需配置** · [语义检索](#本地家庭记忆语义检索) · [照片形象](#tha3-自定义陪伴形象) · [离线语音](#离线待机与提醒) · [家人音色](#家人音色联调) · [外部通知](#外部关注通知默认关闭) · [故障排查](#常见问题与开发检查) · [账户运维](#账户生命周期运维)
 
 ## 本地后端
 
-需要 CPython 3.12、Docker Compose v2；Android 构建另需 JDK 17、SDK 35 / Build Tools 35.0.0。从仓库根目录（以下 Python 环境命令使用 PowerShell）：
+### 1. 准备运行环境
+
+需要 CPython 3.12 和 Docker Compose v2。Android 构建另需 JDK 17 或 21、SDK 35 和 Build Tools 35.0.0。以下为 Windows PowerShell 命令。
+
+先确认本机 5432、9000、9001 端口可用。已有开发数据时，请使用独立的 Compose 项目名和空数据卷，避免对旧家庭库执行迁移。下例使用 `niannian-final`，后续管理容器时沿用该项目名。
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r backend/requirements.lock -r requirements-ci.txt
-docker compose -f infra/docker-compose.yml up -d
-$env:APP_ENV = "demo"
+docker compose -p niannian-final -f infra/docker-compose.yml up -d
+docker compose -p niannian-final -f infra/docker-compose.yml ps -a
 ```
 
-按 [.env.example](../.env.example) 创建根目录 `.env`，填入本机配置：
+### 2. 配置本地连接
+
+确认 PostgreSQL 和 MinIO 就绪，初始化桶的任务正常退出。按 [.env.example](../.env.example) 创建根目录 `.env`，填入本机配置：
 
 ```dotenv
 DATABASE_URL=postgresql+psycopg://nianian:nianian-dev-only@127.0.0.1:5432/nianian
@@ -53,21 +42,56 @@ S3_SECRET_KEY=nianian-dev-only
 
 另用 `python -c "import secrets; print(secrets.token_hex(32))"` 生成本机值，写为 `.env` 中的 AUTH_SIGNING_KEY。该文件不提交。API 与 worker 使用相同签名密钥、APP_ENV 和数据库/存储配置。上述数据库与存储默认凭据只用于本机演示。
 
+### 3. 启动 API 和后台任务
+
+下面以 USB 双端联调为例。两个终端都从仓库根目录开始，使用同一个虚拟环境、数据库和签名密钥。先在终端一执行迁移并启动 API。
+
 ```powershell
+.\.venv\Scripts\Activate.ps1
+$env:APP_ENV = "test"
+$env:AUTH_MODE = "password"
+$env:PUBLIC_BASE_URL = "http://127.0.0.1:18193"
 cd backend
 python -m alembic upgrade head
-python -m app --reload
-# 另一个已激活环境的终端，同样设置 APP_ENV=demo，在 backend/ 中运行：
+python -m app --port 18193
+```
+
+在终端二启动 worker。它负责索引、摘要、通知派发和清理任务。
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+$env:APP_ENV = "test"
+$env:AUTH_MODE = "password"
+$env:PUBLIC_BASE_URL = "http://127.0.0.1:18193"
+cd backend
 python -m app.worker.main --serve
 ```
 
-API 根地址 `http://127.0.0.1:8000`；`/docs`、`/openapi.json` 查看当前运行接口。`/health` 与 `/health/live` 只检查 API 进程；`/health/ready` 检查数据库、当前迁移头、私有存储和 worker 持久心跳，并附带 task_outbox 的等待、运行、重试和 DEAD 数量。任一依赖不可用或 worker 心跳超过 `WORKER_STALE_SECONDS` 时返回 503；DEAD 任务显示 degraded，但不把仍能接收请求的 API 判为未就绪。`/metrics` 输出无用户/路径标签的 Prometheus 文本，包括请求量、5xx、延迟、依赖状态、心跳年龄及任务积压；Linux Compose 以 ready 和 worker healthcheck 标记异常，实际通知策略由部署侧监控配置。容器内可运行 `python -m app.worker.main --healthcheck` 单独检查 worker。摘要、通知和索引需要 worker 实际运行，`--once` 可执行一次周期。Demo 登录支持 demo-child、demo-elder、demo-caregiver、demo-other；通过正常客户端/API 建家并授权，不运行依赖未实现表的 seed。
+### 4. 确认服务就绪
+
+打开 [就绪检查](http://127.0.0.1:18193/health/ready) 和 [交互式接口](http://127.0.0.1:18193/docs)。就绪后继续 [Android 安装与配对](#android)。
+
+| 现象 | 先检查什么 |
+| --- | --- |
+| `/health/live` 正常，`/health/ready` 返回 503 | 数据库、迁移版本、私有存储和 worker 心跳。worker 刚启动时等待首轮心跳 |
+| 就绪但任务显示 degraded | 检查 `task_outbox` 的 DEAD、重试和积压数量。`/metrics` 提供无用户及路径标签的指标 |
+| 手机连接失败 | 核对 USB 反向转发、手机保存的地址和 API 实际端口。双端应连接同一环境 |
+| 能访问接口但无法登录 | 检查登录方式。个人账号和演示账号不能混用 |
+
+需要演示内置身份时，在两个终端统一改为 `APP_ENV=demo`、`AUTH_MODE=demo`，把上述端口和地址统一改为 8000。内置标识有 `demo-child`、`demo-elder`、`demo-caregiver` 和 `demo-other`。家庭关系与授权仍需通过业务接口创建。
+
+容器内可执行 `python -m app.worker.main --healthcheck` 检查心跳，`--once` 可执行一次维护周期。
 
 APP_ENV 从进程环境选择 dev/test/demo，应用读取 `backend/config/<环境>.env`，再加载忽略提交的根 `.env`；环境变量优先。demo 要求 demo_data=true 且 provider_mode=mock、Embedding 为 Mock；test 禁止真实外部 LLM，但允许显式启用本地 Embedding 做离线验证。填入供应商密钥不会自动启用真实 AI。
 
 ## 真实 LLM 文字联调
 
-先沿用上述数据库、迁移、签名密钥配置。在 API 和 worker 进程设置 `$env:APP_ENV = "dev"`，根目录 `.env` 增加：
+请只使用虚构资料和独立数据库。先完成迁移并配置签名密钥，在 API 和 worker 两个终端中统一切换到 `APP_ENV=dev`，确认 `DEMO_DATA=false`。从 USB 测试环境切换时，注意终端里的 `AUTH_MODE` 和 `PUBLIC_BASE_URL` 依然有效。
+
+- **使用个人账号**。保留 `AUTH_MODE=password`，按[无线家庭配对](#无线家庭配对)配置 HTTPS 公共地址，手机也要改为相应的受信任地址。开发环境的个人账号模式不接受 HTTP 回环地址。
+- **仅验证模型接口**。可用 `AUTH_MODE=demo` 和本地回环地址，使用虚构演示身份验证请求与回复。
+
+将下列聊天配置加入根目录 `.env`。返回 test 或 demo 环境前，要移除真实模型配置或显式设置 `LLM_PROVIDER=mock`。
 
 ```dotenv
 PROVIDER_MODE=mock
@@ -79,11 +103,11 @@ LLM_API_KEY=替换为本机密钥
 LLM_TIMEOUT_SECONDS=20
 ```
 
-当前接入 DeepSeek 官方 V4.1 Flash；截至 2026-10-20，官方 API 模型名为 `deepseek-flash`（指向 V4.1-Flash-1017），不是 `deepseek-v4.1-flash`。URL 是 API 基址，程序自动追加 `/chat/completions`。`LLM_THINKING=disabled` 会发送 `thinking: {"type":"disabled"}`，关闭默认深度思考以减少日常聊天等待；回复保持 JSON 模式。[官方模型说明](https://api-docs.deepseek.com/quick_start/pricing/)、[请求参数](https://api-docs.deepseek.com/api/create-chat-completion/)。
+示例沿用项目联调时的模型标识，请按实际服务账号可用的模型填写。URL 是 API 基址，程序自动追加 `/chat/completions`。`LLM_THINKING=disabled` 会发送 `thinking: {"type":"disabled"}`，关闭默认深度思考以减少日常聊天等待；回复保持 JSON 模式。[官方模型说明](https://api-docs.deepseek.com/quick_start/pricing/)、[请求参数](https://api-docs.deepseek.com/api/create-chat-completion/)。
 
 密钥仅放在后端忽略提交的 `.env` 或环境变量，不能放进 Android。保存后重启 API/worker，使缓存的配置重新加载；配置缺项时拒绝启动，不静默回退到 Mock。切换其他兼容供应商时修改 URL/模型，并移除不受其支持的 `LLM_THINKING`；保持 HTTPS、Bearer 鉴权及 `response_format={"type":"json_object"}` 支持。
 
-`LLM_PROVIDER` 只控制聊天；`PROVIDER_MODE=mock` 继续允许虚构 Demo 登录，Embedding、语音和推送不会随 LLM 升级。demo/test 环境禁止真实 LLM。当前已用隔离 PostgreSQL 库的虚构账户验证登录、家庭关系、WebSocket 两轮真实回复、上下文衔接和结束会话，不持久化逐字稿；这不代表 Android 真机或正式部署验收。真实敏感数据使用前仍需确认供应商留存与训练策略。
+`LLM_PROVIDER` 只控制聊天；登录方式由 `AUTH_MODE` 选择，Embedding、语音和推送不会随 LLM 升级。demo/test 环境禁止真实 LLM。当前已用隔离 PostgreSQL 库的虚构账户验证登录、家庭关系、WebSocket 两轮真实回复、上下文衔接和结束会话，不持久化逐字稿；这不代表 Android 真机或正式部署验收。真实敏感数据使用前仍需确认供应商留存与训练策略。
 
 Linux Compose 从忽略提交的 `infra/linux/.env` 读取同一组 LLM 配置。保存后执行当前部署模式对应的部署脚本，使 API 和 worker 重新加载配置。
 
@@ -208,9 +232,16 @@ THA3 代码为 MIT，模型权重为 CC BY 4.0；上游示例角色有各自许�
 
 ## Android
 
-Debug 安装包在欢迎页连续点击版本号五次，可设置调试服务地址或选择 USB 隧道。真机 USB 联调先运行 `adb reverse tcp:8000 tcp:8000`，再选 `127.0.0.1:8000`。演示账号需要连接启用了 Demo 认证的服务。Release 安装包使用构建时配置的 HTTPS 地址。
+**QA 真机 USB 联调**。在电脑上使用已迁移的独立测试库，启动监听 `127.0.0.1:18193` 的后端，配置 `APP_ENV=test`、`AUTH_MODE=password`、`PROVIDER_MODE=mock` 和独立的签名密钥。此环境只验证联机流程，真实模型需另用开发环境。连接一台已授权 USB 调试的手机，在 `android/` 运行：
 
-老人端从「今日」进入「聊聊」。可在聊天页点击麦克风说话，或切换键盘输入。语音用法、求助和数据处理说明可从聊天页的「使用说明」打开。设备实际开始播音后才动嘴，待播时也可点停止。真机验收覆盖慢语停顿、电视背景音和首包前停止。用同一普通中文声音对比 `1.0` 倍与 `0.9` 倍朗读，听感和关键信息复述均改善后再调整默认语速。
+```powershell
+adb reverse tcp:18193 tcp:18193
+.\gradlew.bat "-PniannianDebugApiOrigin=http://127.0.0.1:18193" :app-elder:installQaDebug :app-family:installQaDebug
+```
+
+QA 双端包名以 `.test` 结尾，可与 Demo 包共存。两端分别用「新用户注册」建立不同的虚构个人账号，然后配对。若此前保存过其他服务地址，先退出登录，在登录页右上角「连接设置 → 本机连接 → 保存连接设置」恢复打包时配置的回环地址。拔插 USB 后需重新转发，结束联调时执行 `adb reverse --remove tcp:18193`。Release 仅使用构建时配置的 HTTPS 地址。
+
+老人端从「今日」进入「聊聊」。可在聊天页点击麦克风说话，或切换键盘输入。语音用法、求助和数据处理说明可从聊天页的「使用说明」打开。设备实际开始播音后才动嘴，待播时也可点停止。如需复核语音体验，可尝试慢语停顿、电视背景音和首包前停止。用同一普通中文声音对比 `1.0` 倍与 `0.9` 倍朗读，听感和关键信息复述均改善后再调整默认语速。
 
 家属端在“家人关注事件”中确认关注、人工记录已联系、标记误报或解决。误报可以直接关闭待确认事件；解决需先确认关注。详情展示处理时间线，误报/解决立即取消待发通知，已发布记录保留至原期限。当前家庭创建者或同时有 `SIGNAL_READ`、`SIGNAL_WRITE` 的子女、照护人、紧急联系人可以处理，仍需长辈的 `NOTIFICATION_TO_FAMILY` 授权，身体不适另需 `HEALTH_MEDICATION`。
 
@@ -446,3 +477,31 @@ Android 家属端在「家庭 → 家人声音与陪伴形象 → 家人声音�
 家属双端录制 24 kHz、16-bit 单声道 WAV（10—60 秒，建议 15—20 秒），本人批准后由普通 worker 制作；READY 后本人试听并启用。老人同意云端文本处理且已有 VOICE 自授权后选择使用。Android 沿用当前会话的识别路径；Windows 本次使用文字输入，sounddevice 负责录放音、websockets 负责会话连接，系统普通声音不可用则保留文字。Windows 使用 requirements/pyproject 中声明的依赖后重新打包，验证 PortAudio DLL 随包提供。
 
 百炼公开示例可用于验证音色创建、合成与删除。真实家庭场景验收由两位知情测试者在目标设备完成录入、代录确认、试听启用、双端选择、打断和撤回。
+
+## 账户生命周期运维
+
+升级 API/worker 前，在 `backend/` 运行 `python -m alembic upgrade head`，随后重启二者。当前迁移版本见 [数据库说明](database.md)。账户接口与凭证找回方式见 [OpenAPI](openapi.yaml)。
+
+Android 在老人端「我的」或家属端「家庭」打开「数据与注销」。Windows 在老人端侧栏或子女端「连接与登录」打开「本人数据管理 / 删除回执」。本人登录后选择 ZIP 保存位置，界面显示生成和下载状态。删除前先保存独立查询凭证，再确认删除；提交后本机清除登录与私有缓存。退出后可在欢迎页从「查询账户删除进度」打开保存的 JSON 凭证并核对原服务器，查询服务端清理、备份及各供应商状态。导出 ZIP 和查询凭证由本人保管，请保存到只有本人可访问的位置。
+
+Android 删除确认时可开启「完成后通知这台设备」，也可打开原有凭证后选择「完成后提醒我」。念念前台约每分钟检查一次。退出登录、离开界面或重启设备后，由 Android 在有网时安排后台检查，周期设为 15 分钟，系统可能延迟。全部核验后，有通知权限时发系统通知，打开念念也会显示完成提示。Windows 在运行期间和下次启动时自动检查已登记的凭证，全部核验后弹窗。请保留凭证文件，移动文件后可重新打开并选择「完成后提醒我」。
+
+可配置 `BACKUP_RETENTION_DAYS=30`、`AUDIT_RETENTION_DAYS=90`、`TASK_RETENTION_DAYS=7`、`ACCOUNT_EXPORT_MAX_BYTES=104857600`。`BACKUP_DIRECTORY` 默认为空；只有显式指定的私有目录会启用自动备份期限清理。备份文件须命名为 `niannian-backup-YYYYMMDDTHHMMSSZ.dump`、`.sql.gz`、`.tar.gz` 或 `.zip`，时间为备份快照的 UTC 时间，不因复制而改写；写入完成后才使用该名称。清理不递归、不跟随符号链接/目录联接、不删除其他文件；目录必须仅由可信运维账号写入。此功能不自动创建备份。
+
+Linux Compose 的 `BACKUP_DIRECTORY` 是容器内路径；启用时需通过本地 Compose override 为 worker 挂载对应私有备份目录并授予删除权限，不能只填写主机路径。默认不挂载备份，也不启用自动目录清理；可以先用下面的运维 CLI 在备份所在主机预览和清理。
+
+```sh
+# 在 backend/ 执行；先预览，--apply 才物理删除指定目录里的到期备份
+python -m app.modules.account.admin prune-backups --directory /srv/niannian/backups
+python -m app.modules.account.admin prune-backups --directory /srv/niannian/backups --apply
+python -m app.modules.account.admin pending
+# 核实全部备份/供应商副本后，用真实报告/工单文件的摘要确认对应范围
+python -m app.modules.account.admin confirm-copy <deletion-id> backup --operator <operator-ref> --evidence-file <verified-report>
+python -m app.modules.account.admin confirm-copy <deletion-id> provider --provider <exact-provider-from-pending> --operator <operator-ref> --evidence-file <verified-report>
+```
+
+确认命令只能在有数据库访问权限的运维环境执行，无公网管理员绕过接口。应核查服务账号、发送时间范围、供应商备份/日志及合同留存；没有完成凭据时保持待处理。升级前的 LEGACY_UNVERIFIED 必须核查历史供应商，而不是直接按当前 Mock 设置确认；若核实从未外发，也需对应库存/配置核验记录。设备系统语音服务无法核实时保留待处理。命令只保存操作人引用与证据的摘要，不保存报告中的个人正文。备份清理成功、期限到期、供应商受理工单、单条 API 记录消失均不能替代全范围核验。
+
+`confirm-copy` 必须提供非空的操作人引用和证据文件。运维人员负责核验证据覆盖范围。
+
+MinIO/S3 服务身份另需对象版本枚举和删除权限；账号文件清理失败会重试，回执保持未完成。云快照、异地复制和非管理目录备份必须另行配置相同或更短期限并核验。恢复旧备份前须停止 API/worker 外部访问，保存并比对当前删除记录，在恢复库重新执行已删除账户的清理和文件删除，再合并现有回执/供应商核验记录，确认已删除账户仍不可登录后才能开放；当前未提供自动跨备份重放工具，不能直接把旧快照当作可上线恢复结果。完整边界仅在 [security](security.md#账户级生命周期) 维护。
