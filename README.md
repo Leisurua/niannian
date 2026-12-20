@@ -2,11 +2,17 @@
 
 **给长辈一个能聊家常的 AI，也给家人一个能及时回应的地方。**
 
+| 长辈端 · 今日安排 | 柿子小念 · 陪伴对话 | 家属端 · 今日守护 |
+| :---: | :---: | :---: |
+| [![长辈首页，查看下一项提醒或与小念说话](docs/images/app/elder-home.png)](docs/images/app/elder-home.png) | [![小念讲述早餐铺的故事，支持说话和打字](docs/images/app/ai-chat.png)](docs/images/app/ai-chat.png) | [![家属首页，查看长辈的安排和关注事件](docs/images/app/family-home.png)](docs/images/app/family-home.png) |
+
+<p align="center"><sub>Android 双端实机截图 · 使用虚构家庭数据 · 点击图片查看原图</sub></p>
+
 长辈问「上次去公园带了什么？」时，念念可以根据本人允许使用的家庭记忆回答。说「请家人尽快联系我」时，长辈能看到求助有没有发出、家人有没有确认。家属可以安排提醒、留下文字消息，也可以在获得授权后查看一周的互动情况。
 
 念念是一个面向家庭的 AI 陪伴课程项目。Android 老人端和家属端是主要使用入口，Windows 客户端可参与家庭通信。各端共用一套 FastAPI 后端。念念会说明自己的 AI 身份，求助功能不会自动呼叫急救服务。
 
-[期末演示与完成范围](docs/roadmap.md) · [本地运行](docs/deployment.md#本地后端) · [系统架构](docs/architecture.md) · [产品需求](nian-nian-requirements-design.md)
+[期末演示与完成范围](docs/roadmap.md) · [实机录屏剧本与分工](docs/demo-video.md) · [本地运行](docs/deployment.md#本地后端) · [系统架构](docs/architecture.md) · [产品需求](nian-nian-requirements-design.md)
 
 ## 从长辈和家人两侧看念念
 
@@ -16,6 +22,10 @@
 | 记住安排 | 查看今天的事，完成、稍后处理或说明跳过原因 | 设置提醒，查看这一次的实际反馈 |
 | 保持联系 | 发求助、看处理进度，收发文字留言 | 确认关注、记录联系结果、标记解决，查看留言回执 |
 | 回顾一周 | 决定是否参与统计，随时管理授权 | 查看获准的互动时段、常聊主题和提醒反馈 |
+
+| 把喝水提醒推迟半小时 | 和小念玩「看图找一样」 | 留言约好周六包饺子 |
+| :---: | :---: | :---: |
+| [![今日提醒，选择三十分钟后再次提醒](docs/images/app/reminder.png)](docs/images/app/reminder.png) | [![配对游戏，选中相同的雨伞后显示答对提示](docs/images/app/matching.png)](docs/images/app/matching.png) | [![家人留言，母女商量周六谁买菜、谁擀皮](docs/images/app/messages.png)](docs/images/app/messages.png) |
 
 **建议从一条提醒开始演示。** 家属设置「晚饭后给花浇水」，长辈选择稍后提醒，再完成这件事。回到家属端刷新，核对同一次提醒的反馈。完整流程见[演示顺序](docs/roadmap.md#真实陪伴主线)。
 
